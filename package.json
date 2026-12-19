@@ -1,0 +1,41 @@
+{
+  "name": "auth-server",
+  "version": "1.0.0",
+  "description": "OAuth 2.0 and OpenID Connect sign-in server with PKCE, refresh token rotation and TOTP MFA. NestJS, Prisma, PostgreSQL.",
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/src/main.js",
+    "dev": "tsc -p . && node dist/src/main.js",
+    "migrate": "prisma migrate deploy",
+    "seed": "tsc -p . && node dist/prisma/seed.js",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "tsc -p . && AUTH_RATE_LIMIT=1000 node --test --test-concurrency=1 dist/test/oidc.test.js",
+    "postinstall": "prisma generate"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@nestjs/common": "^12.7.3",
+    "@nestjs/core": "^12.7.3",
+    "@nestjs/platform-express": "^12.7.3",
+    "@nestjs/throttler": "^6.8.0",
+    "@node-rs/argon2": "^2.2.2",
+    "@prisma/client": "^6.19.3",
+    "jose": "^6.3.1",
+    "otplib": "^13.6.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "^12.7.3",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/supertest": "^7.2.1",
+    "prisma": "^6.19.3",
+    "supertest": "^7.3.2",
+    "typescript": "^5.9.3"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,61 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String         @id @default(uuid())
+  email        String         @unique
+  passwordHash String
+  // TOTP secret for MFA. Set during setup, used only once totpEnabled is true.
+  totpSecret   String?
+  totpEnabled  Boolean        @default(false)
+  createdAt    DateTime       @default(now())
+  codes        AuthorizationCode[]
+  refreshTokens RefreshToken[]
+}
+
+// An application allowed to sign users in. Public clients (SPAs, mobile, CLI)
+// have no secret, so PKCE is required for every client.
+model Client {
+  id           String   @id
+  name         String
+  redirectUris String[]
+  createdAt    DateTime @default(now())
+}
+
+// Short-lived, single-use. Only a SHA-256 hash of the code is stored.
+model AuthorizationCode {
+  codeHash      String    @id
+  clientId      String
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redirectUri   String
+  scope         String
+  nonce         String?
+  codeChallenge String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+}
+
+// Refresh tokens rotate on every use. All tokens from one sign-in share a familyId,
+// so reuse of an old token can revoke the whole family.
+model RefreshToken {
+  tokenHash   String    @id
+  familyId    String
+  clientId    String
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scope       String
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([familyId])
+}
