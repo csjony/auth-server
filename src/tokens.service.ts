@@ -1,0 +1,159 @@
+import { Injectable } from '@nestjs/common';
+import { User } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { config } from './config';
+import { randomToken, sha256 } from './crypto.util';
+import { KeysService } from './keys.service';
+import { PrismaService } from './prisma.service';
+
+export class OAuthError extends Error {
+  constructor(
+    readonly error: 'invalid_request' | 'invalid_grant' | 'invalid_client' | 'unsupported_grant_type',
+    readonly description: string,
+  ) {
+    super(description);
+  }
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  refresh_token: string;
+  id_token?: string;
+  scope: string;
+}
+
+@Injectable()
+export class TokensService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly keys: KeysService,
+  ) {}
+
+  async createAuthorizationCode(params: {
+    user: User;
+    clientId: string;
+    redirectUri: string;
+    scope: string;
+    nonce?: string;
+    codeChallenge: string;
+  }): Promise<string> {
+    const code = randomToken();
+    await this.prisma.authorizationCode.create({
+      data: {
+        codeHash: sha256(code),
+        userId: params.user.id,
+        clientId: params.clientId,
+        redirectUri: params.redirectUri,
+        scope: params.scope,
+        nonce: params.nonce,
+        codeChallenge: params.codeChallenge,
+        expiresAt: new Date(Date.now() + config.authCodeTtlSeconds * 1000),
+      },
+    });
+    return code;
+  }
+
+  /** Marks a code used. Returns false if it was already used (atomic: one winner). */
+  async consumeCode(codeHash: string): Promise<boolean> {
+    const { count } = await this.prisma.authorizationCode.updateMany({
+      where: { codeHash, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return count === 1;
+  }
+
+  findCode(codeHash: string) {
+    return this.prisma.authorizationCode.findUnique({ where: { codeHash } });
+  }
+
+  async issueTokens(params: {
+    user: User;
+    clientId: string;
+    scope: string;
+    nonce?: string | null;
+    familyId?: string;
+    withIdToken: boolean;
+  }): Promise<TokenResponse> {
+    const { user, clientId, scope } = params;
+    const accessToken = await this.keys.sign(
+      { sub: user.id, scope, client_id: clientId, token_use: 'access' },
+      clientId,
+      config.accessTokenTtlSeconds,
+    );
+    const refreshToken = randomToken();
+    await this.prisma.refreshToken.create({
+      data: {
+        tokenHash: sha256(refreshToken),
+        familyId: params.familyId ?? randomUUID(),
+        userId: user.id,
+        clientId,
+        scope,
+        expiresAt: new Date(Date.now() + config.refreshTokenTtlDays * 86_400_000),
+      },
+    });
+    const response: TokenResponse = {
+      access_token: accessToken,
+      token_type: 'Bearer',
+      expires_in: config.accessTokenTtlSeconds,
+      refresh_token: refreshToken,
+      scope,
+    };
+    if (params.withIdToken) {
+      const claims: Record<string, unknown> = {
+        sub: user.id,
+        auth_time: Math.floor(Date.now() / 1000),
+        amr: user.totpEnabled ? ['pwd', 'otp'] : ['pwd'],
+      };
+      if (params.nonce) claims.nonce = params.nonce;
+      if (scope.split(' ').includes('email')) claims.email = user.email;
+      response.id_token = await this.keys.sign(claims, clientId, config.idTokenTtlSeconds);
+    }
+    return response;
+  }
+
+  /**
+   * Refresh token rotation with reuse detection (OAuth 2.0 Security BCP).
+   * Each refresh token works once. If an already-used token comes back, someone
+   * may have stolen it, so every token in that sign-in's family is revoked.
+   */
+  async rotateRefreshToken(token: string, clientId: string): Promise<TokenResponse> {
+    const tokenHash = sha256(token);
+    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash }, include: { user: true } });
+    if (!stored || stored.clientId !== clientId) {
+      throw new OAuthError('invalid_grant', 'Unknown refresh token');
+    }
+    if (stored.revokedAt) throw new OAuthError('invalid_grant', 'Refresh token revoked');
+    if (stored.expiresAt < new Date()) throw new OAuthError('invalid_grant', 'Refresh token expired');
+
+    const { count } = await this.prisma.refreshToken.updateMany({
+      where: { tokenHash, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    if (count === 0) {
+      await this.revokeFamily(stored.familyId);
+      throw new OAuthError('invalid_grant', 'Refresh token reuse detected; this sign-in was revoked');
+    }
+    return this.issueTokens({
+      user: stored.user,
+      clientId,
+      scope: stored.scope,
+      familyId: stored.familyId,
+      withIdToken: false,
+    });
+  }
+
+  async revokeFamily(familyId: string) {
+    await this.prisma.refreshToken.updateMany({
+      where: { familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  /** RFC 7009 revocation. Unknown tokens are ignored on purpose. */
+  async revoke(token: string) {
+    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(token) } });
+    if (stored) await this.revokeFamily(stored.familyId);
+  }
+}
