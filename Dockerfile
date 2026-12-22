@@ -18,8 +18,9 @@ ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY prisma ./prisma
-COPY package.json ./
+COPY public ./public
+COPY package.json docker-start.sh ./
 USER node
 EXPOSE 3000
-# Apply pending migrations, then start the server.
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/src/main.js"]
+# Apply pending migrations, set up the demo when AUTH_DEMO=true, then start the server.
+CMD ["sh", "docker-start.sh"]

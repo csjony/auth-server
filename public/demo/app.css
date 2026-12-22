@@ -1,0 +1,24 @@
+:root { --bg: #f2f5f3; --panel: #fff; --line: #dfe6e2; --text: #15201b; --muted: #5b6a63; --brand: #1f5f46; --bad: #b3261e; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+.demo-banner { background: #15201b; color: #c8d6cf; font-size: 13px; padding: 8px 20px; } .demo-banner a { color: #8fe0b8; }
+header.top { background: var(--panel); border-bottom: 1px solid var(--line); }
+header.top .wrap { display: flex; justify-content: space-between; align-items: center; height: 58px; }
+.brand { display: flex; gap: 9px; align-items: center; font-weight: 700; font-size: 18px; } .brand small { font-weight: 400; color: var(--muted); font-size: 13px; }
+.mark { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #7c3aed; color: #fff; }
+main { padding: 24px 20px 48px; }
+h1 { font-size: 24px; margin: 0 0 10px; } h2 { font-size: 16px; margin: 0 0 8px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin-bottom: 18px; }
+.hero { max-width: 620px; margin: 30px auto; }
+.ok-card { border-color: #bfe0cd; background: #f1faf5; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; } @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+button { font: inherit; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; } button.big { padding: 11px 20px; margin-top: 8px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.error { color: var(--bad); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; } td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; word-break: break-all; }
+td:first-child { color: var(--muted); width: 90px; word-break: normal; }
+.log { padding-left: 20px; font-size: 14px; margin: 8px 0 14px; } .log li { margin-bottom: 6px; } .log .bad { color: var(--bad); }

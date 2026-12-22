@@ -4,6 +4,14 @@ An **OAuth 2.0 and OpenID Connect** sign-in server built with **NestJS**, **Pris
 
 > Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it.
 
+## Demo
+
+**[See it working](https://csjony.github.io/auth-server/)**: screenshots taken by CI from the running server.
+
+![Signed in, with the ID token verified in the browser](https://csjony.github.io/auth-server/shots/signed-in.png)
+
+With `AUTH_DEMO=true` the server also serves **Notebook** at `/demo/`: a plain-JavaScript app that signs in through the server with the authorization code flow and PKCE, verifies the ID token's RS256 signature against the JWKS with Web Crypto, and shows refresh token rotation and reuse detection. The demo user and client are set up at every start (`prisma/demo.ts`), and the sign-in page shows the demo account. For hosting, the container also accepts a Neon connection string (`NEON_URL`) plus a database name (`DEMO_DB`), and uses the host's public URL as the issuer.
+
 ## What it shows
 
 - **Authorization code flow with PKCE (S256)**, required for every client, as OAuth 2.1 recommends
@@ -70,6 +78,8 @@ src/
 prisma/schema.prisma      users, clients, authorization codes, refresh tokens
 test/oidc.test.ts         end-to-end tests (node:test + supertest)
 examples/demo-client.mjs  a client app that signs in through the server
+public/demo/              Notebook, the browser client for the public demo
+prisma/demo.ts            sets up the demo user and client
 ```
 
 **A sign-in, step by step:**

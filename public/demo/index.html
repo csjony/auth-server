@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notebook: a demo app that signs in with auth-server</title>
+<link rel="stylesheet" href="/demo/app.css">
+</head>
+<body>
+<div class="demo-banner">Public demo. This page is a separate "app" that signs you in through the auth server, the way any website would. <a href="https://github.com/csjony/auth-server">Source on GitHub</a></div>
+<header class="top"><div class="wrap">
+  <span class="brand"><span class="mark">N</span> Notebook <small>a demo app</small></span>
+  <span id="who" class="muted"></span>
+</div></header>
+<main class="wrap">
+  <section id="out" class="card hero">
+    <h1>Sign in to Notebook</h1>
+    <p class="muted">Notebook doesn't keep passwords. It sends you to the auth server, which checks who you are and sends you back with a one-time code. Notebook then swaps that code for signed tokens, using a secret only it knows (PKCE).</p>
+    <button id="signin" class="primary big" type="button">Sign in with Auth Server</button>
+    <p id="error" class="error" role="alert"></p>
+  </section>
+
+  <section id="in" hidden>
+    <div class="card ok-card">
+      <h1 id="hello"></h1>
+      <p id="verified"></p>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <h2>ID token claims</h2>
+        <p class="muted small">Checked here in the browser: signature against the server's public key (JWKS), issuer, audience, expiry and nonce.</p>
+        <table id="claims"></table>
+      </div>
+      <div class="card">
+        <h2>Refresh token rotation</h2>
+        <p class="muted small">Each refresh token works once. Using an old one again looks like theft, so the server ends the whole sign-in.</p>
+        <div class="row">
+          <button id="refresh" type="button">Get new tokens</button>
+          <button id="reuse" type="button" disabled>Reuse the old refresh token</button>
+        </div>
+        <ol id="log" class="log"></ol>
+        <button id="signout" type="button">Sign out</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="/demo/app.js"></script>
+</body>
+</html>

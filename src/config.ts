@@ -1,8 +1,16 @@
 /** Settings from environment variables, read once at startup. */
+const port = Number(process.env.PORT ?? 3000);
+// Render sets RENDER_EXTERNAL_HOSTNAME to the service's public host name.
+const hosted = process.env.RENDER_EXTERNAL_HOSTNAME ? `https://${process.env.RENDER_EXTERNAL_HOSTNAME}` : undefined;
+
 export const config = {
-  port: Number(process.env.PORT ?? 3000),
+  port,
   // The public URL of this server. It's the `iss` claim in every token.
-  issuer: (process.env.ISSUER ?? 'http://localhost:3000').replace(/\/$/, ''),
+  issuer: (process.env.ISSUER ?? hosted ?? `http://localhost:${port}`).replace(/\/$/, ''),
+  // The public demo: a demo user, a browser client at /demo/, and a hint on the sign-in page.
+  demo: process.env.AUTH_DEMO === 'true',
+  // Behind a hosting proxy, rate limits must key on the visitor's address, not the proxy's.
+  trustProxy: Boolean(hosted) || process.env.TRUST_PROXY === 'true',
   // PKCS#8 PEM. If unset, a key is generated at startup (fine for local use only).
   signingKeyPem: process.env.SIGNING_KEY_PEM,
   accessTokenTtlSeconds: 10 * 60,
