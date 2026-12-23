@@ -10,7 +10,8 @@ export interface RequestInfo {
 
 export function requestInfo(req: { ip?: string; headers: Record<string, string | string[] | undefined> }): RequestInfo {
   const ua = req.headers['user-agent'];
-  return { ip: req.ip ?? '', userAgent: (Array.isArray(ua) ? ua[0] : ua ?? '').slice(0, 300) };
+  // IPv4 addresses arrive as IPv6-mapped (::ffff:1.2.3.4) on dual-stack servers.
+  return { ip: (req.ip ?? '').replace(/^::ffff:/, ''), userAgent: (Array.isArray(ua) ? ua[0] : ua ?? '').slice(0, 300) };
 }
 
 export type AuditType =

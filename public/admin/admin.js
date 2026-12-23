@@ -263,7 +263,7 @@ async function appsView() {
         <span class="spacer"></span>${c.firstParty ? '<span class="badge brand">First-party</span>' : '<span class="badge warn">Third-party</span>'}</div>
       ${c.description ? `<div class="muted">${esc(c.description)}</div>` : ''}
       <div class="uris">${c.redirectUris.map((u) => `<code>${esc(u)}</code>`).join('')}</div>
-      <div class="app-stats"><span><b>${c.active_sessions}</b> active sessions</span>${c.firstParty ? '' : `<span><b>${c.consents}</b> people gave access</span>`}<span class="spacer"></span>
+      <div class="app-stats"><span><b>${c.active_sessions}</b> active ${c.active_sessions === 1 ? 'session' : 'sessions'}</span>${c.firstParty ? '' : `<span><b>${c.consents}</b> ${c.consents === 1 ? 'person' : 'people'} gave access</span>`}<span class="spacer"></span>
         <button class="btn sm" data-edit="${esc(c.id)}">Edit</button>${c.built_in ? '' : `<button class="btn sm danger" data-del="${esc(c.id)}">Delete</button>`}</div>
     </div>`).join('')}</div>`;
   const byId = new Map(clients.map((c) => [c.id, c]));
@@ -319,6 +319,7 @@ async function route() {
   const [title, fn, nav] = VIEWS[page] || VIEWS[''];
   $('title').textContent = title;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === nav));
+  window.scrollTo(0, 0);
   try {
     if (page === 'users' && id) await userPage(id);
     else await fn();

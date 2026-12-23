@@ -68,7 +68,8 @@ export class AdminController {
       this.prisma.auditEvent.count({ where: { type: 'sign_in.success', at: { gt: day } } }),
       this.prisma.auditEvent.count({ where: { type: { in: ['sign_in.failure', 'mfa.challenge_failed'] }, at: { gt: day } } }),
       this.prisma.auditEvent.findMany({
-        where: { type: { notIn: ['sign_in.success'] } },
+        // The chart already counts sign-ins and failures; this list is for events worth a look.
+        where: { type: { notIn: ['sign_in.success', 'sign_in.failure', 'mfa.challenge_failed', 'sign_out'] } },
         orderBy: { id: 'desc' },
         take: 8,
       }),
