@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acme Analytics · a made-up third-party app</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: #fff7ed; color: #1c1917; }
+  .banner { background: #431407; color: #fed7aa; font-size: 12.5px; text-align: center; padding: 7px 14px; } .banner a { color: #fff; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 0 20px; }
+  header { display: flex; align-items: center; gap: 10px; height: 64px; font-weight: 800; font-size: 19px; }
+  .mark { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #ea580c; color: #fff; }
+  .card { background: #fff; border: 1px solid #fed7aa; border-radius: 16px; padding: 28px; margin: 20px 0; }
+  h1 { margin: 0 0 8px; font-size: 26px; } .muted { color: #78716c; } .small { font-size: 13px; }
+  .btn { font: inherit; font-weight: 700; padding: 11px 18px; border-radius: 10px; border: 1px solid #fdba74; background: #fff; cursor: pointer; }
+  .btn.primary { background: #ea580c; border-color: #ea580c; color: #fff; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; } .steps div { background: #fffbf5; border: 1px solid #ffedd5; border-radius: 12px; padding: 14px; font-size: 14px; } .steps b { display: block; color: #c2410c; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; } .kpi { background: #fffbf5; border: 1px solid #ffedd5; border-radius: 12px; padding: 14px; } .kpi b { font-size: 26px; display: block; }
+  .error { color: #b91c1c; }
+  @media (max-width: 700px) { .steps, .kpis { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="banner">Acme Analytics is made up. It plays a third-party app, so you can see the consent screen. <a href="/">About this server</a></div>
+<div class="wrap">
+  <header><span class="mark">A</span> Acme Analytics</header>
+  <section id="out" class="card" hidden>
+    <h1>Connect your Northwind account</h1>
+    <p class="muted">Acme isn't part of Northwind, so the auth server asks you first what Acme may see. You can take the access back any time from Notebook's Account page.</p>
+    <button id="connect" class="btn primary" type="button">Connect with Auth Server</button>
+    <p id="error" class="error" role="alert"></p>
+    <div class="steps">
+      <div><b>1. Sign in</b>On the auth server's page, not Acme's. Acme never sees your password.</div>
+      <div><b>2. Allow or cancel</b>A consent screen lists what Acme asked for: your email and your name.</div>
+      <div><b>3. Come back</b>Acme gets tokens for only those scopes, and only after you said yes.</div>
+    </div>
+  </section>
+  <section id="in" hidden>
+    <div class="card">
+      <h1 id="hello"></h1>
+      <p class="muted">Acme received your <b>email</b> and <b>name</b> because you allowed it, and nothing else. The ID token was checked in this browser.</p>
+      <div class="kpis"><div class="kpi"><span class="muted small">Reports this month</span><b>12</b></div><div class="kpi"><span class="muted small">Dashboards</span><b>4</b></div><div class="kpi"><span class="muted small">Team members</span><b>7</b></div></div>
+      <p style="margin-top:18px"><button id="disconnect" class="btn" type="button">Disconnect</button> <a href="/demo/#account" class="small">Manage app access in Notebook →</a></p>
+    </div>
+  </section>
+</div>
+<script type="module">
+  import { client, esc } from '/shared/oidc.js';
+  const auth = client({ clientId: 'acme-analytics', redirectPath: '/acme/' });
+  const $ = (id) => document.getElementById(id);
+  $('connect').onclick = () => auth.signIn();
+  $('disconnect').onclick = () => auth.signOut();
+  try {
+    const s = await auth.resume();
+    if (s) { $('hello').innerHTML = `Hi ${esc(s.claims.name || s.claims.email)}, you're connected`; $('in').hidden = false; }
+    else $('out').hidden = false;
+  } catch (e) { $('out').hidden = false; $('error').textContent = e.message; }
+</script>
+</body>
+</html>

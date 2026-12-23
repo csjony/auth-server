@@ -15,6 +15,7 @@ const CLIENT = 'test-app';
 const REDIRECT = 'http://localhost:4000/callback';
 const EMAIL = 'ana@example.com';
 const PASSWORD = 'correct horse battery';
+const THIRD_PARTY = 'other-co';
 
 let app: INestApplication;
 let http: ReturnType<typeof request>;
@@ -81,11 +82,13 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  await prisma.auditEvent.deleteMany();
   await prisma.refreshToken.deleteMany();
   await prisma.authorizationCode.deleteMany();
   await prisma.user.deleteMany();
   await prisma.client.deleteMany();
-  await prisma.client.create({ data: { id: CLIENT, name: 'Test App', redirectUris: [REDIRECT] } });
+  await prisma.client.create({ data: { id: CLIENT, name: 'Test App', redirectUris: [REDIRECT], firstParty: true } });
+  await prisma.client.create({ data: { id: THIRD_PARTY, name: 'Other Co', redirectUris: [REDIRECT] } });
   const res = await http.post('/account/register').send({ email: EMAIL, password: PASSWORD });
   assert.equal(res.status, 201, res.text);
 });
@@ -184,26 +187,183 @@ describe('refresh token rotation', () => {
   });
 });
 
-describe('MFA with an authenticator app', () => {
-  it('requires a valid code once turned on', async () => {
-    const tokens = await fullSignIn();
-    const auth = { Authorization: `Bearer ${tokens.access_token}` };
-    const setup = await http.post('/account/mfa/setup').set(auth);
-    assert.equal(setup.status, 201);
-    assert.match(setup.body.otpauthUri, /^otpauth:\/\/totp\//);
+/** Turns MFA on for the signed-in user and returns the TOTP secret and recovery codes. */
+async function turnOnMfa(accessToken: string) {
+  const auth = { Authorization: `Bearer ${accessToken}` };
+  const setup = await http.post('/account/mfa/setup').set(auth);
+  assert.equal(setup.status, 201, setup.text);
+  assert.match(setup.body.otpauthUri, /^otpauth:\/\/totp\//);
+  assert.match(setup.body.qrSvg, /^<svg/);
+  assert.equal((await http.post('/account/mfa/enable').set(auth).send({ code: '000000' })).status, 400);
+  const on = await http.post('/account/mfa/enable').set(auth).send({ code: await generate({ secret: setup.body.secret }) });
+  assert.equal(on.status, 201, on.text);
+  return { secret: setup.body.secret as string, codes: on.body.recovery_codes as string[] };
+}
 
-    assert.equal((await http.post('/account/mfa/enable').set(auth).send({ code: '000000' })).status, 400);
-    const code = await generate({ secret: setup.body.secret });
-    assert.equal((await http.post('/account/mfa/enable').set(auth).send({ code })).status, 201);
+/** Step 1 of a sign-in for a user with MFA: returns the ticket from the code page. */
+async function passwordStep(challenge: string, params: Record<string, string> = {}) {
+  const res = await http.post('/authorize').type('form').send({ ...authorizeParams(challenge, params), email: EMAIL, password: PASSWORD });
+  assert.equal(res.status, 200, res.text);
+  const ticket = /name="ticket" value="([^"]+)"/.exec(res.text)?.[1];
+  assert.ok(ticket, 'the next step carries a ticket');
+  return { ticket: ticket!, html: res.text };
+}
+
+describe('MFA with an authenticator app', () => {
+  it('asks for a code after the password once MFA is on', async () => {
+    const { secret, codes } = await turnOnMfa((await fullSignIn()).access_token);
+    assert.equal(codes.length, 8);
 
     const { verifier, challenge } = pkce();
-    const noCode = await http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: EMAIL, password: PASSWORD });
-    assert.equal(noCode.status, 401);
+    const { ticket, html } = await passwordStep(challenge);
+    assert.ok(html.includes('Two-step verification'));
+    const wrong = await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket, otp: '000000' });
+    assert.equal(wrong.status, 401);
 
-    const signedIn = await signIn(challenge, { otp: await generate({ secret: setup.body.secret }) });
-    const res = await exchange(signedIn, verifier);
+    const ok = await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket, otp: await generate({ secret }) });
+    assert.equal(ok.status, 302, ok.text);
+    const res = await exchange(new URL(ok.headers.location).searchParams.get('code')!, verifier);
     const jwks = createLocalJWKSet((await http.get('/jwks.json')).body);
     const { payload } = await jwtVerify(res.body.id_token, jwks, { issuer: config.issuer, audience: CLIENT });
     assert.deepEqual(payload.amr, ['pwd', 'otp']);
+  });
+
+  it('takes each recovery code once', async () => {
+    const { codes } = await turnOnMfa((await fullSignIn()).access_token);
+    const { challenge } = pkce();
+    const first = await passwordStep(challenge);
+    const used = await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket: first.ticket, recovery_code: codes[0].toUpperCase() });
+    assert.equal(used.status, 302);
+    const second = await passwordStep(challenge);
+    const again = await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket: second.ticket, recovery_code: codes[0] });
+    assert.equal(again.status, 401);
+    assert.equal(await prisma.auditEvent.count({ where: { type: 'mfa.recovery_code_used' } }), 1);
+  });
+
+  it("won't accept a ticket made for a different request", async () => {
+    const { secret } = await turnOnMfa((await fullSignIn()).access_token);
+    const { challenge } = pkce();
+    const { ticket } = await passwordStep(challenge);
+    const other = pkce().challenge;
+    const res = await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(other), ticket, otp: await generate({ secret }) });
+    assert.equal(res.status, 400);
+  });
+});
+
+describe('lockout', () => {
+  it('locks the account for 15 minutes after five wrong passwords', async () => {
+    const { challenge } = pkce();
+    for (let i = 0; i < 5; i++) {
+      await http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: EMAIL, password: 'wrong password' });
+    }
+    const locked = await http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: EMAIL, password: PASSWORD });
+    assert.equal(locked.status, 401);
+    assert.ok(locked.text.includes('locked'));
+    assert.equal(await prisma.auditEvent.count({ where: { type: 'account.locked' } }), 1);
+    assert.equal(await prisma.auditEvent.count({ where: { type: 'sign_in.failure' } }), 6);
+  });
+});
+
+describe('consent for third-party apps', () => {
+  const thirdParty = (challenge: string) => ({ ...authorizeParams(challenge), client_id: THIRD_PARTY });
+
+  it('asks once, and sends access_denied when the user cancels', async () => {
+    const { verifier, challenge } = pkce();
+    const step = await http.post('/authorize').type('form').send({ ...thirdParty(challenge), email: EMAIL, password: PASSWORD });
+    assert.equal(step.status, 200);
+    assert.ok(step.text.includes('Allow Other Co?'));
+    const ticket = /name="ticket" value="([^"]+)"/.exec(step.text)![1];
+
+    const denied = await http.post('/authorize/consent').type('form').send({ ...thirdParty(challenge), ticket, decision: 'deny' });
+    assert.equal(new URL(denied.headers.location).searchParams.get('error'), 'access_denied');
+
+    const allowed = await http.post('/authorize/consent').type('form').send({ ...thirdParty(challenge), ticket, decision: 'allow' });
+    const code = new URL(allowed.headers.location).searchParams.get('code')!;
+    const res = await http.post('/token').type('form').send({ grant_type: 'authorization_code', client_id: THIRD_PARTY, code, code_verifier: verifier, redirect_uri: REDIRECT });
+    assert.equal(res.status, 200, res.text);
+
+    // The second time, no consent screen.
+    const next = await http.post('/authorize').type('form').send({ ...thirdParty(pkce().challenge), email: EMAIL, password: PASSWORD });
+    assert.equal(next.status, 302);
+  });
+
+  it('signs the app out when the user takes access back', async () => {
+    const { verifier, challenge } = pkce();
+    const step = await http.post('/authorize').type('form').send({ ...thirdParty(challenge), email: EMAIL, password: PASSWORD });
+    const ticket = /name="ticket" value="([^"]+)"/.exec(step.text)![1];
+    const allowed = await http.post('/authorize/consent').type('form').send({ ...thirdParty(challenge), ticket, decision: 'allow' });
+    const code = new URL(allowed.headers.location).searchParams.get('code')!;
+    const appTokens = (await http.post('/token').type('form').send({ grant_type: 'authorization_code', client_id: THIRD_PARTY, code, code_verifier: verifier, redirect_uri: REDIRECT })).body;
+
+    const mine = await fullSignIn();
+    const gone = await http.delete(`/account/consents/${THIRD_PARTY}`).set('Authorization', `Bearer ${mine.access_token}`);
+    assert.equal(gone.status, 204);
+    const res = await http.post('/token').type('form').send({ grant_type: 'refresh_token', client_id: THIRD_PARTY, refresh_token: appTokens.refresh_token });
+    assert.equal(res.body.error, 'invalid_grant');
+  });
+});
+
+describe('sessions', () => {
+  it("lists the user's sessions and ends one from another device", async () => {
+    const laptop = await fullSignIn();
+    const phone = await fullSignIn();
+    const me = await http.get('/account/me').set('Authorization', `Bearer ${laptop.access_token}`);
+    assert.equal(me.body.sessions.length, 2);
+    const jwks = createLocalJWKSet((await http.get('/jwks.json')).body);
+    const phoneSid = (await jwtVerify(phone.id_token, jwks)).payload.sid;
+    assert.equal((await http.delete(`/account/sessions/${phoneSid}`).set('Authorization', `Bearer ${laptop.access_token}`)).status, 204);
+    assert.equal((await refresh(phone.refresh_token)).body.error, 'invalid_grant');
+    assert.equal((await refresh(laptop.refresh_token)).status, 200);
+  });
+});
+
+describe('admin API', () => {
+  it('is for admins only', async () => {
+    const tokens = await fullSignIn();
+    const res = await http.get('/admin/api/overview').set('Authorization', `Bearer ${tokens.access_token}`);
+    assert.equal(res.status, 403);
+    assert.equal((await http.get('/admin/api/overview')).status, 401);
+  });
+
+  it('disables an account: its sessions end and it can no longer sign in', async () => {
+    await http.post('/account/register').send({ email: 'boss@example.com', password: PASSWORD, name: 'Boss' });
+    await prisma.user.update({ where: { email: 'boss@example.com' }, data: { role: 'admin' } });
+    const victim = await fullSignIn();
+    const { verifier, challenge } = pkce();
+    const bossSignIn = await http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: 'boss@example.com', password: PASSWORD });
+    const boss = (await exchange(new URL(bossSignIn.headers.location).searchParams.get('code')!, verifier)).body;
+    const admin = { Authorization: `Bearer ${boss.access_token}` };
+
+    const overview = await http.get('/admin/api/overview').set(admin);
+    assert.equal(overview.status, 200);
+    assert.equal(overview.body.users, 2);
+    assert.equal(overview.body.days.length, 14);
+
+    const ana = (await http.get('/admin/api/users').query({ q: 'ana@' }).set(admin)).body.users[0];
+    const disabled = await http.post(`/admin/api/users/${ana.id}/disable`).set(admin);
+    assert.equal(disabled.body.sessions_ended, 1);
+    assert.equal((await refresh(victim.refresh_token)).body.error, 'invalid_grant');
+    assert.equal((await http.get('/userinfo').set('Authorization', `Bearer ${victim.access_token}`)).status, 401);
+    const blocked = await http.post('/authorize').type('form').send({ ...authorizeParams(pkce().challenge), email: EMAIL, password: PASSWORD });
+    assert.ok(blocked.text.includes('disabled'));
+
+    const self = (await http.get('/admin/api/users').query({ q: 'boss@' }).set(admin)).body.users[0];
+    assert.equal((await http.post(`/admin/api/users/${self.id}/disable`).set(admin)).status, 403);
+
+    const log = await http.get('/admin/api/events').query({ type: 'user.' }).set(admin);
+    assert.deepEqual(log.body.events.map((e: { type: string }) => e.type).sort(), ['user.created', 'user.created', 'user.disabled']);
+  });
+
+  it('only registers apps with safe redirect URIs', async () => {
+    await http.post('/account/register').send({ email: 'boss@example.com', password: PASSWORD });
+    await prisma.user.update({ where: { email: 'boss@example.com' }, data: { role: 'admin' } });
+    const { verifier, challenge } = pkce();
+    const r = await http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: 'boss@example.com', password: PASSWORD });
+    const admin = { Authorization: `Bearer ${(await exchange(new URL(r.headers.location).searchParams.get('code')!, verifier)).body.access_token}` };
+    const bad = await http.post('/admin/api/clients').set(admin).send({ name: 'X', redirect_uris: ['http://evil.example/cb'] });
+    assert.equal(bad.status, 400);
+    const good = await http.post('/admin/api/clients').set(admin).send({ name: 'Reports', redirect_uris: ['https://reports.example.com/cb'] });
+    assert.equal(good.status, 201, good.text);
+    assert.match(good.body.id, /^reports-[0-9a-f]{6}$/);
   });
 });

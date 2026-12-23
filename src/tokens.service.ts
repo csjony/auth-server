@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { AuditService, RequestInfo } from './audit.service';
 import { config } from './config';
 import { randomToken, sha256 } from './crypto.util';
 import { KeysService } from './keys.service';
@@ -29,6 +30,7 @@ export class TokensService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly keys: KeysService,
+    private readonly audit: AuditService,
   ) {}
 
   async createAuthorizationCode(params: {
@@ -75,8 +77,17 @@ export class TokensService {
     nonce?: string | null;
     familyId?: string;
     withIdToken: boolean;
+    // A new sign-in starts a session; refreshes keep the existing one.
+    req?: RequestInfo;
   }): Promise<TokenResponse> {
     const { user, clientId, scope } = params;
+    const amr = user.totpEnabled ? ['pwd', 'otp'] : ['pwd'];
+    const familyId = params.familyId ?? randomUUID();
+    if (!params.familyId) {
+      await this.prisma.session.create({
+        data: { id: familyId, userId: user.id, clientId, amr, ip: params.req?.ip ?? '', userAgent: params.req?.userAgent ?? '' },
+      });
+    }
     const accessToken = await this.keys.sign(
       { sub: user.id, scope, client_id: clientId, token_use: 'access' },
       clientId,
@@ -86,7 +97,7 @@ export class TokensService {
     await this.prisma.refreshToken.create({
       data: {
         tokenHash: sha256(refreshToken),
-        familyId: params.familyId ?? randomUUID(),
+        familyId,
         userId: user.id,
         clientId,
         scope,
@@ -104,10 +115,13 @@ export class TokensService {
       const claims: Record<string, unknown> = {
         sub: user.id,
         auth_time: Math.floor(Date.now() / 1000),
-        amr: user.totpEnabled ? ['pwd', 'otp'] : ['pwd'],
+        amr,
+        // The session id, so an app can tell which of the user's sessions is its own.
+        sid: familyId,
       };
       if (params.nonce) claims.nonce = params.nonce;
       if (scope.split(' ').includes('email')) claims.email = user.email;
+      if (scope.split(' ').includes('profile')) claims.name = user.name;
       response.id_token = await this.keys.sign(claims, clientId, config.idTokenTtlSeconds);
     }
     return response;
@@ -118,7 +132,7 @@ export class TokensService {
    * Each refresh token works once. If an already-used token comes back, someone
    * may have stolen it, so every token in that sign-in's family is revoked.
    */
-  async rotateRefreshToken(token: string, clientId: string): Promise<TokenResponse> {
+  async rotateRefreshToken(token: string, clientId: string, req?: RequestInfo): Promise<TokenResponse> {
     const tokenHash = sha256(token);
     const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash }, include: { user: true } });
     if (!stored || stored.clientId !== clientId) {
@@ -126,15 +140,26 @@ export class TokensService {
     }
     if (stored.revokedAt) throw new OAuthError('invalid_grant', 'Refresh token revoked');
     if (stored.expiresAt < new Date()) throw new OAuthError('invalid_grant', 'Refresh token expired');
+    if (stored.user.disabledAt) {
+      await this.revokeFamily(stored.familyId, 'user_disabled');
+      throw new OAuthError('invalid_grant', 'This account is disabled');
+    }
 
     const { count } = await this.prisma.refreshToken.updateMany({
       where: { tokenHash, usedAt: null },
       data: { usedAt: new Date() },
     });
     if (count === 0) {
-      await this.revokeFamily(stored.familyId);
+      await this.revokeFamily(stored.familyId, 'refresh_token_reuse');
+      await this.audit.log('token.reuse_detected', {
+        user: stored.user,
+        clientId,
+        req,
+        detail: { session: stored.familyId },
+      });
       throw new OAuthError('invalid_grant', 'Refresh token reuse detected; this sign-in was revoked');
     }
+    await this.prisma.session.updateMany({ where: { id: stored.familyId }, data: { lastUsedAt: new Date() } });
     return this.issueTokens({
       user: stored.user,
       clientId,
@@ -144,16 +169,30 @@ export class TokensService {
     });
   }
 
-  async revokeFamily(familyId: string) {
-    await this.prisma.refreshToken.updateMany({
-      where: { familyId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+  /** Ends a session: every refresh token from that sign-in stops working. */
+  async revokeFamily(familyId: string, reason = 'revoked') {
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.refreshToken.updateMany({ where: { familyId, revokedAt: null }, data: { revokedAt: now } }),
+      this.prisma.session.updateMany({
+        where: { id: familyId, revokedAt: null },
+        data: { revokedAt: now, revokedReason: reason },
+      }),
+    ]);
+  }
+
+  /** Ends every session a user has, e.g. after a password reset or when they're disabled. */
+  async revokeAllForUser(userId: string, reason: string) {
+    const sessions = await this.prisma.session.findMany({ where: { userId, revokedAt: null }, select: { id: true } });
+    for (const s of sessions) await this.revokeFamily(s.id, reason);
+    return sessions.length;
   }
 
   /** RFC 7009 revocation. Unknown tokens are ignored on purpose. */
-  async revoke(token: string) {
-    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(token) } });
-    if (stored) await this.revokeFamily(stored.familyId);
+  async revoke(token: string, req?: RequestInfo) {
+    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(token) }, include: { user: true } });
+    if (!stored || stored.revokedAt) return;
+    await this.revokeFamily(stored.familyId, 'signed_out');
+    await this.audit.log('sign_out', { user: stored.user, clientId: stored.clientId, req });
   }
 }

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auth Server · OAuth 2.1 and OpenID Connect, built from scratch</title>
+<meta name="description" content="An OAuth 2.1 and OpenID Connect sign-in server with PKCE, MFA, consent, refresh token rotation, sessions and an admin console. NestJS, Prisma, PostgreSQL.">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #141827; background: #fff; }
+  a { color: #4f46e5; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  nav { display: flex; align-items: center; gap: 22px; height: 66px; } nav .brand { font-weight: 800; display: flex; gap: 9px; align-items: center; margin-right: auto; }
+  nav a { color: #454b60; text-decoration: none; font-size: 14.5px; }
+  .logo { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, #6366f1, #4338ca); color: #fff; }
+  .hero { padding: 56px 0 40px; background: radial-gradient(circle at 80% 0%, #e0e7ff, transparent 45%); }
+  .hero h1 { font-size: 46px; line-height: 1.1; letter-spacing: -.03em; margin: 0 0 16px; max-width: 760px; }
+  .hero p { font-size: 18.5px; color: #4b5166; max-width: 680px; margin: 0 0 26px; }
+  .tags { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 28px; } .tags span { background: #f1f2f8; border-radius: 999px; padding: 4px 12px; font-size: 13px; color: #454b60; }
+  .try { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .try a { display: grid; gap: 6px; text-decoration: none; color: inherit; border: 1px solid #e6e8ef; border-radius: 16px; padding: 20px; background: #fff; transition: .15s; }
+  .try a:hover { border-color: #a5b4fc; box-shadow: 0 12px 30px rgb(79 70 229 / .1); transform: translateY(-2px); }
+  .try b { font-size: 17px; } .try span { color: #646b80; font-size: 14.5px; } .try em { font-style: normal; color: #4f46e5; font-weight: 600; font-size: 14px; }
+  .demo { background: #eef0ff; color: #3730a3; border-radius: 12px; padding: 12px 16px; font-size: 14.5px; margin-top: 18px; }
+  section.features { padding: 50px 0; } h2 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 22px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; } .f { border: 1px solid #eef0f5; border-radius: 14px; padding: 18px 20px; } .f b { display: block; margin-bottom: 4px; } .f p { margin: 0; color: #5b6176; font-size: 14.5px; }
+  .flow { background: #0f1222; color: #c9cde0; padding: 50px 0; } .flow h2 { color: #fff; } .flow ol { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 0; list-style: none; counter-reset: s; }
+  .flow li { background: #181c33; border-radius: 14px; padding: 18px; font-size: 14.5px; counter-increment: s; } .flow li::before { content: counter(s); display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #4f46e5; color: #fff; font-weight: 700; margin-bottom: 8px; }
+  .flow li b { display: block; color: #fff; }
+  .endpoints { padding: 50px 0; } table { width: 100%; border-collapse: collapse; font-size: 14.5px; } td { padding: 9px 8px; border-bottom: 1px solid #eef0f5; } td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 13.5px; white-space: nowrap; }
+  footer { border-top: 1px solid #eef0f5; padding: 26px 0 40px; color: #646b80; font-size: 14px; }
+  @media (max-width: 860px) { .try, .grid, .flow ol { grid-template-columns: 1fr; } .hero h1 { font-size: 34px; } }
+</style>
+</head>
+<body>
+<div class="wrap"><nav><span class="brand"><span class="logo">A</span> Auth Server</span><a href="#features">Features</a><a href="#endpoints">Endpoints</a><a href="https://github.com/csjony/auth-server">GitHub</a></nav></div>
+<header class="hero"><div class="wrap">
+  <h1>Sign-in for your apps: OAuth 2.1 and OpenID Connect, built from scratch</h1>
+  <p>One server signs people in to every app a company runs. Passwords, two-step codes and consent happen here, and apps only ever get signed tokens they can check.</p>
+  <div class="tags"><span>NestJS</span><span>TypeScript</span><span>PostgreSQL</span><span>Prisma</span><span>PKCE</span><span>RS256 JWT + JWKS</span><span>TOTP MFA</span><span>Argon2</span></div>
+  <div class="try">
+    <a href="/admin/"><b>Admin console</b><span>Users, sessions, apps and a security log with failed sign-ins, lockouts and stolen-token alerts.</span><em>Open the console →</em></a>
+    <a href="/demo/"><b>Notebook, a first-party app</b><span>Sign in, turn on two-step verification with a QR code, see your sessions on every device.</span><em>Open Notebook →</em></a>
+    <a href="/acme/"><b>Acme, a third-party app</b><span>Not made by "us", so you'll see a consent screen first. You can take its access back later.</span><em>Connect Acme →</em></a>
+  </div>
+  <p class="demo">Demo admin account: <b>demo@auth.example</b> · password <b>demo password 2026</b>. The company, people and history are made up and reset when the server restarts.</p>
+</div></header>
+
+<section class="features" id="features"><div class="wrap">
+  <h2>What it does</h2>
+  <div class="grid">
+    <div class="f"><b>Authorization code + PKCE</b><p>Every app, public or not, proves it started the sign-in. Codes work once and expire in 60 seconds.</p></div>
+    <div class="f"><b>Signed tokens apps can check</b><p>RS256 ID and access tokens, with the public keys at a JWKS endpoint and discovery at /.well-known.</p></div>
+    <div class="f"><b>Refresh token rotation</b><p>Each refresh token works once. If an old one comes back, the whole sign-in ends and the log shows it.</p></div>
+    <div class="f"><b>Two-step verification</b><p>TOTP codes set up with a QR code, plus 8 one-time recovery codes stored only as hashes.</p></div>
+    <div class="f"><b>Lockout and rate limits</b><p>Five wrong passwords lock an account for 15 minutes. Sign-in and token endpoints are rate limited per IP.</p></div>
+    <div class="f"><b>Consent for third-party apps</b><p>First-party apps skip it; others must ask, and people can take access back at any time.</p></div>
+    <div class="f"><b>Sessions you can see</b><p>One session per sign-in per device. People and admins can end any of them, which stops its refresh token.</p></div>
+    <div class="f"><b>Security log</b><p>Sign-ins, failures with reasons, lockouts, MFA changes, consent and every admin action, with IP and device.</p></div>
+    <div class="f"><b>Admin console</b><p>Disable or unlock accounts, reset MFA, change roles, register apps and their redirect URIs.</p></div>
+  </div>
+</div></section>
+
+<section class="flow"><div class="wrap">
+  <h2>What happens when you sign in to Notebook</h2>
+  <ol>
+    <li><b>Notebook sends you here</b>with a random code challenge (PKCE) and the scopes it wants.</li>
+    <li><b>You prove who you are</b>with your password, then a 6-digit code if MFA is on. Acme also gets a consent step.</li>
+    <li><b>You go back with a code</b>that works once, for 60 seconds, only with Notebook's secret verifier.</li>
+    <li><b>Notebook gets tokens</b>and checks the ID token's signature, issuer, audience, expiry and nonce itself.</li>
+  </ol>
+</div></section>
+
+<section class="endpoints" id="endpoints"><div class="wrap">
+  <h2>Endpoints</h2>
+  <table>
+    <tr><td><a href="/.well-known/openid-configuration">GET /.well-known/openid-configuration</a></td><td>Discovery document</td></tr>
+    <tr><td><a href="/jwks.json">GET /jwks.json</a></td><td>Public signing keys</td></tr>
+    <tr><td>GET, POST /authorize</td><td>Sign-in page, then MFA and consent steps</td></tr>
+    <tr><td>POST /token</td><td>Code exchange and refresh token rotation</td></tr>
+    <tr><td>GET /userinfo</td><td>The signed-in person's claims</td></tr>
+    <tr><td>POST /revoke</td><td>Sign out (ends the session)</td></tr>
+    <tr><td>/account/*</td><td>Register, MFA, recovery codes, sessions, app access</td></tr>
+    <tr><td>/admin/api/*</td><td>Admin API: overview, users, sessions, apps, events (admins only)</td></tr>
+    <tr><td>GET /health</td><td>Health check</td></tr>
+  </table>
+</div></section>
+<footer><div class="wrap">A portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering. <a href="https://github.com/csjony/auth-server">Source on GitHub</a></div></footer>
+</body>
+</html>

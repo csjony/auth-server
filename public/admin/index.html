@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin console · Auth Server</title>
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<div class="banner">Public demo with a made-up company (Northwind). Changes reset when the server restarts. <a href="/">About this server</a> · <a href="https://github.com/csjony/auth-server">Source on GitHub</a></div>
+
+<section id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <span class="logo">A</span>
+    <h1>Admin console</h1>
+    <p class="muted">Manage users, sessions, apps and the security log. The console is an ordinary app: it signs you in through the auth server with PKCE, then calls the admin API with an access token.</p>
+    <button id="signin" class="btn primary big" type="button">Sign in with Auth Server</button>
+    <p class="hint">Demo admin: <b>demo@auth.example</b> · password <b>demo password 2026</b></p>
+    <p id="gate-error" class="error" role="alert"></p>
+  </div>
+</section>
+
+<div id="app" class="shell" hidden>
+  <aside class="side">
+    <div class="brand"><span class="logo sm">A</span><div><b>Auth Server</b><small>Northwind</small></div></div>
+    <nav id="nav">
+      <a href="#/" data-view="overview"><i>◧</i>Overview</a>
+      <a href="#/users" data-view="users"><i>☺</i>Users</a>
+      <a href="#/sessions" data-view="sessions"><i>⧉</i>Sessions</a>
+      <a href="#/apps" data-view="apps"><i>▣</i>Apps</a>
+      <a href="#/log" data-view="log"><i>≡</i>Security log</a>
+    </nav>
+    <div class="side-foot">
+      <a href="/.well-known/openid-configuration" target="_blank" rel="noopener">OpenID configuration ↗</a>
+      <a href="/demo/" target="_blank" rel="noopener">Notebook (sample app) ↗</a>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <h1 id="title">Overview</h1>
+      <div class="me"><span id="me-name"></span><button id="signout" class="btn ghost" type="button">Sign out</button></div>
+    </header>
+    <main id="view"></main>
+  </div>
+</div>
+
+<div id="modal" class="modal" hidden><div class="modal-card" role="dialog" aria-modal="true"></div></div>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="/admin/admin.js"></script>
+</body>
+</html>

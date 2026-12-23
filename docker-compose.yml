@@ -1,5 +1,6 @@
 # docker compose up --build
-# Then: docker compose exec api node dist/prisma/seed.js   (registers the demo client)
+# Runs the full demo (made-up company, admin console at /admin/). Set AUTH_DEMO=false for an empty server,
+# then: docker compose exec api node dist/prisma/seed.js   (registers the built-in apps)
 services:
   db:
     image: postgres:16-alpine
@@ -22,6 +23,7 @@ services:
     environment:
       DATABASE_URL: postgresql://auth:auth@db:5432/auth
       ISSUER: http://localhost:3000
+      AUTH_DEMO: ${AUTH_DEMO:-true}
       # Leave SIGNING_KEY_PEM unset locally: a temporary key is generated.
     ports:
       - "3000:3000"

@@ -3,47 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notebook: a demo app that signs in with auth-server</title>
+<title>Notebook · a sample app that signs in with Auth Server</title>
 <link rel="stylesheet" href="/demo/app.css">
 </head>
 <body>
-<div class="demo-banner">Public demo. This page is a separate "app" that signs you in through the auth server, the way any website would. <a href="https://github.com/csjony/auth-server">Source on GitHub</a></div>
-<header class="top"><div class="wrap">
-  <span class="brand"><span class="mark">N</span> Notebook <small>a demo app</small></span>
-  <span id="who" class="muted"></span>
-</div></header>
-<main class="wrap">
-  <section id="out" class="card hero">
-    <h1>Sign in to Notebook</h1>
-    <p class="muted">Notebook doesn't keep passwords. It sends you to the auth server, which checks who you are and sends you back with a one-time code. Notebook then swaps that code for signed tokens, using a secret only it knows (PKCE).</p>
-    <button id="signin" class="primary big" type="button">Sign in with Auth Server</button>
-    <p id="error" class="error" role="alert"></p>
-  </section>
+<div class="banner">Notebook is a separate sample app. It never sees your password: it signs you in through the auth server, the way any website would. <a href="/">About this server</a> · <a href="https://github.com/csjony/auth-server">Source</a></div>
 
-  <section id="in" hidden>
-    <div class="card ok-card">
-      <h1 id="hello"></h1>
-      <p id="verified"></p>
-    </div>
-    <div class="grid">
-      <div class="card">
-        <h2>ID token claims</h2>
-        <p class="muted small">Checked here in the browser: signature against the server's public key (JWKS), issuer, audience, expiry and nonce.</p>
-        <table id="claims"></table>
+<section id="out" class="out" hidden>
+  <div class="out-card">
+    <span class="mark big">N</span>
+    <h1>Notebook</h1>
+    <p class="muted">Quick notes, kept on this device. Sign in to start.</p>
+    <button id="signin" class="btn primary wide" type="button">Sign in with Auth Server</button>
+    <button id="show-register" class="btn wide" type="button">Create an account</button>
+    <form id="register" class="register" hidden>
+      <label>Name <input name="name" autocomplete="name" maxlength="80"></label>
+      <label>Email <input name="email" type="email" autocomplete="email" required></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" minlength="10" required>
+        <span class="muted small">At least 10 characters. Stored as an Argon2 hash.</span></label>
+      <button class="btn primary wide">Create account and sign in</button>
+    </form>
+    <p class="muted small">Or try the shared demo account: <b>demo@auth.example</b> · <b>demo password 2026</b></p>
+    <p id="error" class="error" role="alert"></p>
+  </div>
+</section>
+
+<div id="in" hidden>
+  <header class="top"><div class="wrap">
+    <span class="brand"><span class="mark">N</span> Notebook</span>
+    <nav class="tabs">
+      <a href="#notes" data-tab="notes">Notes</a>
+      <a href="#account" data-tab="account">Account &amp; security</a>
+      <a href="#tokens" data-tab="tokens">Under the hood</a>
+    </nav>
+    <span class="user"><span id="who"></span><button id="signout" class="btn ghost" type="button">Sign out</button></span>
+  </div></header>
+
+  <main class="wrap">
+    <section id="tab-notes" class="tab">
+      <div class="notes-layout">
+        <form id="new-note" class="card compose">
+          <input name="title" placeholder="Title" maxlength="80" required>
+          <textarea name="body" rows="4" placeholder="Write something…" maxlength="2000"></textarea>
+          <button class="btn primary">Add note</button>
+        </form>
+        <div id="notes" class="notes"></div>
       </div>
-      <div class="card">
-        <h2>Refresh token rotation</h2>
-        <p class="muted small">Each refresh token works once. Using an old one again looks like theft, so the server ends the whole sign-in.</p>
-        <div class="row">
-          <button id="refresh" type="button">Get new tokens</button>
-          <button id="reuse" type="button" disabled>Reuse the old refresh token</button>
+    </section>
+
+    <section id="tab-account" class="tab" hidden>
+      <div class="grid">
+        <div class="card"><h2>Profile</h2><div id="profile"></div></div>
+        <div class="card"><h2>Two-step verification</h2><div id="mfa"></div></div>
+      </div>
+      <div class="card"><h2>Where you're signed in</h2><p class="muted small">Each row is one sign-in on one device. Ending a session signs that device out.</p><div id="sessions"></div></div>
+      <div class="card"><h2>Apps with access to your account</h2><div id="consents"></div>
+        <p class="muted small">Try it: <a href="/acme/">Acme Analytics</a> is a made-up third-party app. It asks for your permission the first time.</p></div>
+    </section>
+
+    <section id="tab-tokens" class="tab" hidden>
+      <div class="card ok-card"><h2>Verified in this browser</h2><p id="verified" class="small"></p></div>
+      <div class="grid">
+        <div class="card"><h2>ID token claims</h2><table id="claims" class="kv"></table></div>
+        <div class="card">
+          <h2>Refresh token rotation</h2>
+          <p class="muted small">Each refresh token works once. If an old one comes back, the server assumes it was stolen and ends the whole sign-in.</p>
+          <div class="row"><button id="refresh" class="btn" type="button">Get new tokens</button><button id="reuse" class="btn danger" type="button" disabled>Reuse the old refresh token</button></div>
+          <ol id="log" class="log"></ol>
         </div>
-        <ol id="log" class="log"></ol>
-        <button id="signout" type="button">Sign out</button>
       </div>
-    </div>
-  </section>
-</main>
-<script src="/demo/app.js"></script>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="/demo/app.js"></script>
 </body>
 </html>

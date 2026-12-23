@@ -8,24 +8,101 @@ datasource db {
 }
 
 model User {
-  id           String         @id @default(uuid())
-  email        String         @unique
-  passwordHash String
+  id             String              @id @default(uuid())
+  email          String              @unique
+  name           String              @default("")
+  passwordHash   String
+  // "user" or "admin". Admins can use the admin console's API.
+  role           String              @default("user")
   // TOTP secret for MFA. Set during setup, used only once totpEnabled is true.
-  totpSecret   String?
-  totpEnabled  Boolean        @default(false)
-  createdAt    DateTime       @default(now())
-  codes        AuthorizationCode[]
-  refreshTokens RefreshToken[]
+  totpSecret     String?
+  totpEnabled    Boolean             @default(false)
+  // Failed passwords in a row; five lock the account for 15 minutes.
+  failedAttempts Int                 @default(0)
+  lockedUntil    DateTime?
+  disabledAt     DateTime?
+  lastSignInAt   DateTime?
+  createdAt      DateTime            @default(now())
+  codes          AuthorizationCode[]
+  refreshTokens  RefreshToken[]
+  recoveryCodes  RecoveryCode[]
+  consents       Consent[]
+  sessions       Session[]
+}
+
+// One-time codes for when the authenticator app is lost. Only hashes are stored.
+model RecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// What a user agreed to share with a third-party app. First-party apps skip consent.
+model Consent {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  scope     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, clientId])
+}
+
+// One sign-in on one device. Its id is the refresh token family id.
+model Session {
+  id            String    @id
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId      String
+  client        Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  amr           String[]
+  ip            String    @default("")
+  userAgent     String    @default("")
+  createdAt     DateTime  @default(now())
+  lastUsedAt    DateTime  @default(now())
+  revokedAt     DateTime?
+  revokedReason String?
+
+  @@index([userId])
+}
+
+// The security log: sign-ins, failures, lockouts, MFA, consent and admin actions.
+model AuditEvent {
+  id        BigInt   @id @default(autoincrement())
+  at        DateTime @default(now())
+  type      String
+  userId    String?
+  email     String?
+  clientId  String?
+  ip        String   @default("")
+  userAgent String   @default("")
+  detail    Json     @default("{}")
+
+  @@index([at])
+  @@index([userId, at])
+  @@index([type, at])
 }
 
 // An application allowed to sign users in. Public clients (SPAs, mobile, CLI)
 // have no secret, so PKCE is required for every client.
 model Client {
-  id           String   @id
+  id           String    @id
   name         String
+  description  String    @default("")
   redirectUris String[]
-  createdAt    DateTime @default(now())
+  // First-party apps belong to the same company as this server and skip the consent screen.
+  firstParty   Boolean   @default(false)
+  color        String    @default("#4f46e5")
+  createdAt    DateTime  @default(now())
+  consents     Consent[]
+  sessions     Session[]
 }
 
 // Short-lived, single-use. Only a SHA-256 hash of the code is stored.

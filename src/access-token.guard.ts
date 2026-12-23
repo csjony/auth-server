@@ -1,9 +1,9 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
 import { KeysService } from './keys.service';
 import { UsersService } from './users.service';
 
-/** Lets a request through only with a valid access token (not an ID token) for a real user. */
+/** Lets a request through only with a valid access token (not an ID token) for an active user. */
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
   constructor(
@@ -19,11 +19,24 @@ export class AccessTokenGuard implements CanActivate {
       const payload = await this.keys.verify(token);
       if (payload.token_use !== 'access' || typeof payload.sub !== 'string') throw new Error('wrong token type');
       const user = await this.users.findById(payload.sub);
-      if (!user) throw new Error('user gone');
+      if (!user || user.disabledAt) throw new Error('user gone or disabled');
       req.user = user;
       return true;
     } catch {
       throw new UnauthorizedException('Invalid or expired token');
     }
+  }
+}
+
+/** For the admin API: a valid access token, for a user with the admin role. */
+@Injectable()
+export class AdminGuard implements CanActivate {
+  constructor(private readonly access: AccessTokenGuard) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    await this.access.canActivate(context);
+    const req = context.switchToHttp().getRequest<Request & { user: { role: string } }>();
+    if (req.user.role !== 'admin') throw new ForbiddenException('Admins only');
+    return true;
   }
 }
