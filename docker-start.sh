@@ -3,7 +3,7 @@
 set -e
 # Hosted demo: build DATABASE_URL from a Neon connection string and a database name.
 if [ -z "$DATABASE_URL" ] && [ -n "$NEON_URL" ]; then
-  DATABASE_URL=$(node -e 'const u = new URL(process.env.NEON_URL); u.pathname = "/" + (process.env.DEMO_DB || "auth"); console.log(u.toString())')
+  DATABASE_URL=$(node -e 'const u = new URL(process.env.NEON_URL); u.pathname = "/" + (process.env.DEMO_DB || "auth"); u.searchParams.delete("channel_binding"); console.log(u.toString())')
   export DATABASE_URL
 fi
 npx prisma migrate deploy
