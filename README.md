@@ -1,10 +1,48 @@
-# auth-server
+<div align="center">
 
-A sign-in server for every app a company runs: **OAuth 2.1 and OpenID Connect** in **NestJS**, **Prisma** and **PostgreSQL**, with an **admin console**, **MFA with recovery codes**, **consent for third-party apps**, **account lockout**, **sessions** and a **security log**.
+# Auth server
+
+**An OAuth 2.1 and OpenID Connect server in NestJS: PKCE, MFA with recovery codes, consent, token reuse detection, sessions and an admin console.**
+
+<p><a href="https://auth-server-demo.onrender.com/"><img alt="Live console" src="https://img.shields.io/badge/Live%20console-open-0f766e?style=for-the-badge"></a>
+<a href="https://csjony.github.io/auth-server/"><img alt="Demo site" src="https://img.shields.io/badge/Demo%20site-see%20it%20run-1e293b?style=for-the-badge"></a></p>
+
+<p><a href="https://github.com/csjony/auth-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/auth-server/actions/workflows/ci.yml/badge.svg"></a>
+<a href="https://github.com/csjony/auth-server/actions/workflows/pages.yml"><img alt="Demo site build" src="https://github.com/csjony/auth-server/actions/workflows/pages.yml/badge.svg"></a><br>
+<img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white">
+<img alt="NestJS" src="https://img.shields.io/badge/NestJS-E0234E?style=flat-square&logo=nestjs&logoColor=white">
+<img alt="Prisma" src="https://img.shields.io/badge/Prisma-2D3748?style=flat-square&logo=prisma&logoColor=white">
+<img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+<img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white">
+<img alt="license MIT" src="https://img.shields.io/badge/license%20MIT-64748b?style=flat-square"></p>
+
+</div>
 
 > Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it.
 
-[![CI](https://github.com/csjony/auth-server/actions/workflows/ci.yml/badge.svg)](https://github.com/csjony/auth-server/actions/workflows/ci.yml)
+![Auth server walkthrough: sign-in, MFA, consent, admin console, sessions and the security log](docs/walkthrough.gif)
+
+The live app runs on a free server that sleeps when idle, so the first visit can take about a minute; the data is made up and resets when it restarts. The demo site opens instantly: screenshots CI takes of the running app on every push.
+
+## For reviewers
+
+**What it shows, in 30 seconds**
+
+- Standards work: authorization code flow with PKCE (S256 only), RS256 ID tokens, discovery and a published JWKS.
+- Refresh token rotation with reuse detection, as the OAuth Security BCP recommends: reusing a token revokes its whole sign-in.
+- Account protection: lockout after repeated wrong passwords, TOTP MFA with one-time recovery codes, and a security log.
+- End-to-end tests that drive the real flows against PostgreSQL.
+
+**Code worth reading**
+
+| File | Why |
+| --- | --- |
+| [`src/tokens.service.ts`](src/tokens.service.ts#L131) | Refresh token rotation and reuse detection |
+| [`src/oidc.controller.ts`](src/oidc.controller.ts) | Authorize, token, userinfo and discovery endpoints |
+| [`src/crypto.util.ts`](src/crypto.util.ts) | PKCE check, hashing and constant-time comparisons |
+| [`src/keys.service.ts`](src/keys.service.ts) | The signing key and the JWKS it publishes |
+| [`src/users.service.ts`](src/users.service.ts#L42) | Password check with lockout |
+| [`test/oidc.test.ts`](test/oidc.test.ts) | End-to-end tests of the OAuth and OIDC flows |
 
 ## Demo
 
