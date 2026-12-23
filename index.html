@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>auth-server: OAuth 2.1 and OpenID Connect with an admin console</title>
+<meta name="description" content="A sign-in server in NestJS and PostgreSQL: OAuth 2.1 with PKCE, OpenID Connect, MFA with recovery codes, consent, lockout, sessions, a security log and an admin console.">
+<link rel="stylesheet" href="demo.css">
+<style>
+  .points { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin: 24px 0 4px; padding: 0; list-style: none; }
+  .points li { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px 16px; font-size: 14px; color: #4b5563; }
+  .points b { display: block; color: #111827; margin-bottom: 3px; }
+  .shots img { border-radius: 10px; }
+  h2 { margin-top: 30px; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="./">auth-server <small>OAuth 2.1 and OpenID Connect</small></a>
+  <nav><a href="https://github.com/csjony/auth-server">Source on GitHub</a></nav>
+</div></header>
+<main class="wrap">
+  <section class="hero">
+    <h1>One sign-in for every app a company runs.</h1>
+    <p>A sign-in server in NestJS and PostgreSQL. Apps send people here; passwords, two-step codes and consent happen on the server, and apps get back signed tokens they check themselves. The demo runs a made-up company with 25 people, five apps and two weeks of security history.</p>
+    <p id="live" style="margin-top:18px" hidden><a id="live-link" href="#"><button class="primary" type="button">Open the live demo</button></a>
+      <span class="muted" style="font-size:13px;margin-left:8px">Admin sign-in: demo@auth.example · demo password 2026. The free server sleeps when idle, so the first visit can take about a minute.</span></p>
+    <div class="chips"><span class="chip">TypeScript</span><span class="chip">NestJS</span><span class="chip">Prisma</span><span class="chip">PostgreSQL</span><span class="chip">OAuth 2.1 + PKCE</span><span class="chip">OpenID Connect</span><span class="chip">RS256 JWT, JWKS</span><span class="chip">TOTP MFA</span><span class="chip">Argon2id</span><span class="chip">Docker</span></div>
+    <ul class="points">
+      <li><b>Admin console</b>Users, sessions, apps and a security log, all through an admin API that needs an admin's access token.</li>
+      <li><b>MFA that people can recover</b>Set up with a QR code, then 8 one-time recovery codes, stored only as hashes.</li>
+      <li><b>Consent for third-party apps</b>Asked once per app, and people can take access back, which signs the app out.</li>
+      <li><b>Attacks show up</b>Lockout after five wrong passwords, stolen refresh tokens caught by rotation, all in the log.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>The admin console</h2>
+    <div class="shots">
+      <figure><img src="shots/overview.png" alt="Admin console overview"><figcaption>Sign-ins and failures per day, why sign-ins failed, MFA adoption and the events that need a look</figcaption></figure>
+      <figure><img src="shots/user-locked.png" alt="A locked account"><figcaption>An account locked after five wrong passwords from one address: unlock, reset MFA, end sessions or disable</figcaption></figure>
+      <figure><img src="shots/users.png" alt="Users"><figcaption>Everyone, with role, MFA, status, sessions and last sign-in; filters for locked, disabled and no MFA</figcaption></figure>
+      <figure><img src="shots/security-log.png" alt="Security log"><figcaption>The security log: sign-ins, failures with reasons, lockouts, consent and every admin action</figcaption></figure>
+      <figure><img src="shots/sessions.png" alt="Active sessions"><figcaption>Every active session, by person, app and device; ending one stops its refresh token</figcaption></figure>
+      <figure><img src="shots/apps.png" alt="Registered apps"><figcaption>Registered apps: first-party or third-party, redirect URIs (HTTPS only), sessions and consents</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>What people see</h2>
+    <div class="shots">
+      <figure><img src="shots/mfa-setup.png" alt="MFA setup with a QR code"><figcaption>Turning on two-step verification in Notebook, a separate sample app, with a QR code</figcaption></figure>
+      <figure><img src="shots/recovery-codes.png" alt="Recovery codes"><figcaption>Eight recovery codes, shown once; each signs in once if the phone is lost</figcaption></figure>
+      <figure><img src="shots/mfa-step.png" alt="The code step at sign-in"><figcaption>The next sign-in asks for a code after the password, with a recovery code as the fallback</figcaption></figure>
+      <figure><img src="shots/consent.png" alt="Consent screen"><figcaption>Acme, a made-up third-party app, has to ask first: the consent screen lists what it wants</figcaption></figure>
+      <figure><img src="shots/token-reuse.png" alt="Refresh token reuse caught"><figcaption>Refresh tokens work once; replaying an old one ends the whole sign-in</figcaption></figure>
+      <figure><img src="shots/sign-in.png" alt="The sign-in page"><figcaption>The server's own sign-in page, branded for the app that sent you</figcaption></figure>
+      <figure><img src="shots/landing.png" alt="The start page"><figcaption>The start page, with the three ways in</figcaption></figure>
+      <figure><img src="shots/notebook.png" alt="Notebook"><figcaption>Notebook, which never sees a password</figcaption></figure>
+    </div>
+  </section>
+</main>
+<footer class="wrap">auth-server is a portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering.</footer>
+<script>
+  fetch('live.json').then((r) => r.ok ? r.json() : null).then((c) => {
+    if (c && c.url) { document.getElementById('live-link').href = c.url; document.getElementById('live').hidden = false; }
+  }).catch(() => {});
+</script>
+</body>
+</html>
