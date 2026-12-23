@@ -14,7 +14,7 @@ concurrency:
 
 env:
   # The public demo on Render; empty until it is hosted.
-  LIVE_URL: ""
+  LIVE_URL: "https://auth-server-demo.onrender.com/demo/"
 
 jobs:
   build:

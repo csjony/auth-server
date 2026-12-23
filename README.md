@@ -6,6 +6,8 @@ An **OAuth 2.0 and OpenID Connect** sign-in server built with **NestJS**, **Pris
 
 ## Demo
 
+**[Open the live app](https://auth-server-demo.onrender.com/demo/)**: runs on a free server that sleeps when idle, so the first visit can take about a minute. The data is made up and resets when it restarts.
+
 **[See it working](https://csjony.github.io/auth-server/)**: screenshots taken by CI from the running server.
 
 ![Signed in, with the ID token verified in the browser](https://csjony.github.io/auth-server/shots/signed-in.png)
