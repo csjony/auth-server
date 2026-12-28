@@ -18,7 +18,7 @@
 
 </div>
 
-> Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it.
+> Portfolio project, built with AI-assisted engineering..
 
 ![Auth server walkthrough: sign-in, MFA, consent, admin console, sessions and the security log](docs/walkthrough.gif)
 
