@@ -20,7 +20,7 @@
 
 > Portfolio project, built with AI-assisted engineering.
 
-![Auth server walkthrough: sign-in, MFA, consent, admin console, sessions and the security log](docs/walkthrough.gif)
+![Auth server walkthrough: the start page, the admin console, a locked account, MFA setup and the code step, consent, and a replayed refresh token caught](docs/walkthrough.gif)
 
 The live app runs on a free server that sleeps when idle, so the first visit can take about a minute; the data is made up and resets when it restarts. The demo site opens instantly: screenshots CI takes of the running app on every push.
 
