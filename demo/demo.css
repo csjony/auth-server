@@ -55,7 +55,11 @@ td.mono, .mono { font-family: var(--mono); font-size: 12.5px; }
 .note { font-size: 13px; color: var(--muted); background: var(--panel-2); border-left: 3px solid var(--accent); padding: 10px 12px; border-radius: 6px; }
 .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .shots figure { margin: 0; }
-.shots img { width: 100%; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.shots img { width: 100%; border-radius: 10px; border: 1px solid var(--line); display: block; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; }
+.shots figure.wide { grid-column: 1 / -1; }
+.shots figure.wide img { aspect-ratio: auto; }
+.shots a { display: block; }
+.shots a:hover img { border-color: #2563eb; }
 .shots figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
 footer { color: var(--muted); font-size: 13px; padding: 30px 0 40px; }
 section { margin: 18px 0; }

@@ -12,6 +12,17 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 const shot = (name, opts = {}) => page.screenshot({ path: `${out}/${name}.png`, ...opts });
 const settle = () => page.waitForTimeout(400);
+// The server's own pages are one small card in the middle of the window, so those shots are framed
+// on the card (16:10, with room around it) to stay readable as thumbnails.
+async function cardShot(p, name) {
+  const b = await p.locator('.box .card').first().boundingBox();
+  const vp = p.viewportSize();
+  let h = Math.min(vp.height, b.height + 120), w = Math.min(vp.width, Math.max(b.width + 240, h * 1.6));
+  h = Math.min(vp.height, w / 1.6);
+  const x = Math.max(0, Math.min(vp.width - w, b.x + b.width / 2 - w / 2));
+  const y = Math.max(0, Math.min(vp.height - h, b.y + b.height / 2 - h / 2));
+  await p.screenshot({ path: `${out}/${name}.png`, clip: { x, y, width: w, height: h } });
+}
 
 async function signIn(email, password) {
   await page.getByLabel('Email').waitFor();
@@ -28,7 +39,7 @@ await shot('landing');
 await page.goto(url('/admin/'));
 await page.getByRole('button', { name: 'Sign in with Auth Server' }).click();
 await page.waitForURL(/\/authorize/);
-await shot('sign-in');
+await cardShot(page, 'sign-in');
 await signIn('demo@auth.example', 'demo password 2026');
 await page.locator('.kpi').first().waitFor();
 await settle();
@@ -93,7 +104,7 @@ await nb.getByLabel('Email').fill('alex.rivera@example.com');
 await nb.getByLabel('Password').fill('a long passphrase 42');
 await nb.getByRole('button', { name: 'Continue' }).click();
 await nb.getByLabel('Code', { exact: true }).waitFor();
-await nbShot('mfa-step');
+await cardShot(nb, 'mfa-step');
 await nb.getByLabel('Code', { exact: true }).fill(await generate({ secret }));
 await nb.getByRole('button', { name: 'Verify' }).click();
 await nb.locator('.note').first().waitFor();
@@ -116,7 +127,7 @@ await acme.getByLabel('Email').fill('demo@auth.example');
 await acme.getByLabel('Password').fill('demo password 2026');
 await acme.getByRole('button', { name: 'Continue' }).click();
 await acme.getByRole('button', { name: 'Allow' }).waitFor();
-await acme.screenshot({ path: `${out}/consent.png` });
+await cardShot(acme, 'consent');
 await acme.getByRole('button', { name: 'Allow' }).click();
 await acme.getByText("you're connected").waitFor();
 await acme.screenshot({ path: `${out}/acme.png` });
