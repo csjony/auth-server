@@ -4,8 +4,8 @@
 
 **An OAuth 2.1 and OpenID Connect server in NestJS: PKCE, MFA with recovery codes, consent, token reuse detection, sessions and an admin console.**
 
-<p><a href="https://auth-server-demo.onrender.com/"><img alt="Live console" src="https://img.shields.io/badge/Live%20console-open-0f766e?style=for-the-badge"></a>
-<a href="https://csjony.github.io/auth-server/"><img alt="Demo site" src="https://img.shields.io/badge/Demo%20site-see%20it%20run-1e293b?style=for-the-badge"></a></p>
+<p><a href="https://csjony.github.io/auth-server/"><img alt="Tour: opens now" src="https://img.shields.io/badge/Tour-opens%20now-0f766e?style=for-the-badge"></a>
+<a href="https://auth-server-demo.onrender.com/"><img alt="Live console: may take a minute to wake" src="https://img.shields.io/badge/Live%20console-may%20take%20a%20minute%20to%20wake-1e293b?style=for-the-badge"></a></p>
 
 <p><a href="https://github.com/csjony/auth-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/auth-server/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/csjony/auth-server/actions/workflows/pages.yml"><img alt="Demo site build" src="https://github.com/csjony/auth-server/actions/workflows/pages.yml/badge.svg"></a><br>
