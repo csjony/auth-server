@@ -7,7 +7,7 @@ const api = (path, opts) => auth.api(`/admin/api${path}`, opts);
 let me = null;
 
 // ---------- small helpers ----------
-const COLORS = ['#4f46e5', '#0f766e', '#b45309', '#be185d', '#2563eb', '#7c3aed', '#047857', '#c2410c'];
+const COLORS = ['#0f766e', '#4f46e5', '#b45309', '#be185d', '#2563eb', '#7c3aed', '#047857', '#c2410c'];
 const initials = (name, email) => (name || email).split(/[\s.@]/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join('');
 const avatar = (u) => {
   const c = COLORS[[...(u.email || '')].reduce((a, ch) => a + ch.charCodeAt(0), 0) % COLORS.length];
@@ -124,7 +124,7 @@ async function overview() {
     const day = new Date(d.day);
     return `<g><title>${day.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}: ${d.success} sign-ins, ${d.failure} failures</title>
       <rect x="${x}" y="${H - 20 - hs - hf}" width="${w}" height="${hf}" rx="3" fill="#f87171"/>
-      <rect x="${x}" y="${H - 20 - hs}" width="${w}" height="${hs}" rx="3" fill="#6366f1"/>
+      <rect x="${x}" y="${H - 20 - hs}" width="${w}" height="${hs}" rx="3" fill="#0f766e"/>
       ${i % 2 === 0 ? `<text x="${x + w / 2}" y="${H - 4}" text-anchor="middle">${day.getUTCDate()} ${day.toLocaleDateString('en-GB', { month: 'short' })}</text>` : ''}</g>`;
   }).join('');
   const grid = [0, 0.5, 1].map((f) => `<line x1="${pad}" x2="${W}" y1="${H - 20 - (H - 24) * f}" y2="${H - 20 - (H - 24) * f}" stroke="#eef0f5"/><text x="0" y="${H - 16 - (H - 24) * f}">${Math.round(max * f)}</text>`).join('');
@@ -142,7 +142,7 @@ async function overview() {
     <div class="grid2">
       <div class="panel chart"><h2>Sign-ins per day <small>last 14 days</small></h2>
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${bars}</svg>
-        <div class="legend"><span><i style="background:#6366f1"></i>Successful</span><span><i style="background:#f87171"></i>Failed</span></div></div>
+        <div class="legend"><span><i style="background:#0f766e"></i>Successful</span><span><i style="background:#f87171"></i>Failed</span></div></div>
       <div class="panel"><h2>Why sign-ins failed <small>7 days</small></h2>
         <div class="bars">${o.failure_reasons_7d.map((r) => `<div class="bar-row"><span>${esc(REASONS[r.reason] || r.reason)}</span><div class="bar-track"><div class="bar-fill bad" style="width:${(100 * r.n) / maxReason}%"></div></div><b>${r.n}</b></div>`).join('') || '<p class="muted">No failures.</p>'}</div>
         <h2 style="margin-top:22px">Sign-ins by app <small>7 days</small></h2>
@@ -164,15 +164,15 @@ async function users() {
       <div class="chips">${filters.map(([v, l]) => `<button class="chip ${userQuery.filter === v ? 'on' : ''}" data-filter="${v}">${l}</button>`).join('')}</div>
       <span class="spacer"></span><span class="muted">${users.length} ${users.length === 1 ? 'person' : 'people'}</span>
     </div>
-    <div class="panel" style="padding:4px 8px"><table class="t">
+    <div class="panel" style="padding:4px 8px"><table class="t stack">
       <thead><tr><th>Person</th><th>Role</th><th>MFA</th><th>Status</th><th>Sessions</th><th>Last sign-in</th></tr></thead>
       <tbody>${users.map((u) => `<tr class="click" data-id="${esc(u.id)}">
         <td>${who(u)}</td>
-        <td>${u.role === 'admin' ? '<span class="badge brand">Admin</span>' : '<span class="muted">Member</span>'}</td>
-        <td>${u.mfa ? '<span class="badge ok">On</span>' : '<span class="badge warn">Off</span>'}</td>
-        <td>${u.disabled ? '<span class="badge bad"><span class="dot"></span>Disabled</span>' : u.locked ? `<span class="badge bad"><span class="dot"></span>Locked · ${esc(ago(u.locked_until))}</span>` : '<span class="badge ok"><span class="dot"></span>Active</span>'}</td>
-        <td>${u.active_sessions || '<span class="muted">0</span>'}</td>
-        <td>${when(u.last_sign_in_at)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No one matches.</td></tr>'}</tbody></table></div>`;
+        <td data-l="Role">${u.role === 'admin' ? '<span class="badge brand">Admin</span>' : '<span class="muted">Member</span>'}</td>
+        <td data-l="MFA">${u.mfa ? '<span class="badge ok">On</span>' : '<span class="badge warn">Off</span>'}</td>
+        <td data-l="Status">${u.disabled ? '<span class="badge bad"><span class="dot"></span>Disabled</span>' : u.locked ? `<span class="badge bad"><span class="dot"></span>Locked · ${esc(ago(u.locked_until))}</span>` : '<span class="badge ok"><span class="dot"></span>Active</span>'}</td>
+        <td data-l="Sessions">${u.active_sessions || '<span class="muted">0</span>'}</td>
+        <td data-l="Last sign-in">${when(u.last_sign_in_at)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No one matches.</td></tr>'}</tbody></table></div>`;
   let t;
   $('q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { userQuery.q = e.target.value; users().then(() => { $('q').focus(); $('q').setSelectionRange(99, 99); }); }, 250); });
   view.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { userQuery.filter = b.dataset.filter; users(); }));
@@ -229,13 +229,13 @@ async function userPage(id) {
 
 function sessionsTable(sessions, { showUser = true } = {}) {
   if (!sessions.length) return '<p class="empty">No sessions.</p>';
-  return `<table class="t"><thead><tr>${showUser ? '<th>Person</th>' : ''}<th>App</th><th>Device</th><th>Started</th><th>Last active</th><th></th></tr></thead><tbody>
+  return `<table class="t stack"><thead><tr>${showUser ? '<th>Person</th>' : ''}<th>App</th><th>Device</th><th>Started</th><th>Last active</th><th></th></tr></thead><tbody>
     ${sessions.map((s) => `<tr>
       ${showUser ? `<td>${who({ name: s.name, email: s.email })}</td>` : ''}
-      <td>${esc(s.app)} ${s.amr?.includes('otp') ? '<span class="badge ok" title="Signed in with password and MFA">MFA</span>' : ''}</td>
-      <td>${esc(device(s.userAgent))}<div class="muted small mono">${esc(s.ip)}</div></td>
-      <td>${when(s.createdAt)}</td><td>${s.revokedAt ? `<span class="badge">Ended · ${esc((s.revokedReason || '').replace(/_/g, ' '))}</span>` : when(s.lastUsedAt)}</td>
-      <td style="text-align:right">${s.revokedAt ? '' : `<button class="btn sm danger" data-end="${esc(s.id)}">End</button>`}</td></tr>`).join('')}</tbody></table>`;
+      <td data-l="App">${esc(s.app)} ${s.amr?.includes('otp') ? '<span class="badge ok" title="Signed in with password and MFA">MFA</span>' : ''}</td>
+      <td data-l="Device">${esc(device(s.userAgent))}<div class="muted small mono">${esc(s.ip)}</div></td>
+      <td data-l="Started">${when(s.createdAt)}</td><td data-l="Last active">${s.revokedAt ? `<span class="badge">Ended · ${esc((s.revokedReason || '').replace(/_/g, ' '))}</span>` : when(s.lastUsedAt)}</td>
+      <td class="act" style="text-align:right">${s.revokedAt ? '' : `<button class="btn sm danger" data-end="${esc(s.id)}">End</button>`}</td></tr>`).join('')}</tbody></table>`;
 }
 function bindSessionButtons() {
   view.querySelectorAll('[data-end]').forEach((b) => b.addEventListener('click', async () => {

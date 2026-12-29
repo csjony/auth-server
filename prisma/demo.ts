@@ -53,7 +53,7 @@ async function main() {
 
   const clients = [
     { id: DEMO_CLIENT_ID, name: 'Notebook', description: 'Our note-taking web app', redirectUris: [`${iss}${DEMO_CLIENT_PATH}`], firstParty: true, color: '#0f766e' },
-    { id: ADMIN_CLIENT_ID, name: 'Admin console', description: 'Manage users, apps and sessions', redirectUris: [`${iss}${ADMIN_CLIENT_PATH}`], firstParty: true, color: '#4f46e5' },
+    { id: ADMIN_CLIENT_ID, name: 'Admin console', description: 'Manage users, apps and sessions', redirectUris: [`${iss}${ADMIN_CLIENT_PATH}`], firstParty: true, color: '#134e4a' },
     { id: THIRD_PARTY_CLIENT_ID, name: 'Acme Analytics', description: 'A third-party reporting tool (made up)', redirectUris: [`${iss}/acme/`], firstParty: false, color: '#ea580c' },
     { id: 'expenses-mobile', name: 'Expenses (iOS)', description: 'The mobile expenses app', redirectUris: ['https://expenses.northwind.example/auth/callback'], firstParty: true, color: '#2563eb' },
     { id: 'wiki', name: 'Team wiki', description: 'Internal documentation', redirectUris: ['https://wiki.northwind.example/auth/callback'], firstParty: true, color: '#7c3aed' },
