@@ -50,7 +50,7 @@ export function tell(w) {
   if (path === '/account/register') return status < 400 ? { tone: 'ok', text: 'A new account. The password is stored as an Argon2id hash.' } : { tone: 'bad', text: w.json?.message ?? 'The account was not made.' };
   if (path === '/account/mfa/setup' && status < 400) return { text: 'A new secret for your authenticator. The phone here has scanned it.' };
   if (path === '/account/mfa/enable') return status < 400 ? { tone: 'ok', text: 'Two-step sign-in is on, with 8 recovery codes shown once.' } : { tone: 'bad', text: 'That code is not valid.' };
-  for (const type of Object.keys(did)) if (DONE[type]) return { tone: DONE[type][0], text: DONE[type][1] };
+  if (method !== 'GET') for (const type of Object.keys(did)) if (DONE[type]) return { tone: DONE[type][0], text: DONE[type][1] };
   if (status >= 400) return { tone: 'bad', text: `Refused: ${w.json?.message ?? status}.` };
   return null;
 }

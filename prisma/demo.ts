@@ -1,6 +1,6 @@
 import { hash } from '@node-rs/argon2';
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { generateSecret } from 'otplib';
 import { config } from '../src/config';
 import {
@@ -8,8 +8,11 @@ import {
   ADMIN_CLIENT_PATH,
   DEMO_CLIENT_ID,
   DEMO_CLIENT_PATH,
+  DEMO_LOCK_MINUTES,
   DEMO_EMAIL,
   DEMO_PASSWORD,
+  lockout,
+  LOCKED_EMAIL,
   THIRD_PARTY_CLIENT_ID,
 } from '../src/demo';
 
@@ -68,6 +71,7 @@ async function main() {
   for (const c of clients) await prisma.client.upsert({ where: { id: c.id }, update: c, create: c });
 
   const passwordHash = await hash(randomUUID()); // nobody can sign in as the made-up staff
+  const lockAt = new Date(now - 6 * 60_000);
   const users: { id: string; email: string; mfa: boolean }[] = [];
   const demo = await prisma.user.create({
     data: { email: DEMO_EMAIL, name: 'Demo Admin', role: 'admin', passwordHash: await hash(DEMO_PASSWORD), createdAt: new Date(now - 40 * 86_400_000) },
@@ -78,10 +82,10 @@ async function main() {
       data: {
         email, name, role, passwordHash,
         totpEnabled: mfa, totpSecret: mfa ? generateSecret() : null,
-        createdAt: new Date(now - (60 - i * 2) * 86_400_000),
-        lastSignInAt: new Date(now - Math.floor(rand() * 4 * 86_400_000)),
+        // Noah joined two days ago; the last sign-in is filled in below, from the log.
+        createdAt: new Date(now - (name === 'Noah Becker' ? 2 : 60 - i * 2) * 86_400_000),
         // One account is locked after a run of failed passwords, one was disabled when the person left.
-        lockedUntil: name === 'Ben Carter' ? new Date(now + 9 * 60_000) : null,
+        lockedUntil: email === LOCKED_EMAIL ? new Date(lockAt.getTime() + DEMO_LOCK_MINUTES * 60_000) : null,
         disabledAt: name === 'Lucas Moreau' ? new Date(now - 3 * 86_400_000) : null,
       },
     });
@@ -90,20 +94,26 @@ async function main() {
 
   const events: { type: string; at: Date; userId?: string; email?: string; clientId?: string; ip: string; userAgent: string; detail: object }[] = [];
   const firstParty = [DEMO_CLIENT_ID, 'wiki', 'expenses-mobile', DEMO_CLIENT_ID, 'wiki'];
-  const active = users.filter((u) => !u.email.startsWith('lucas.'));
+  const byName = (n: string) => users.find((u) => u.email.startsWith(n))!;
+  const ben = byName('ben.'), maya = byName('maya.'), lucas = byName('lucas.'), jonas = byName('jonas.'), aisha = byName('aisha.'), noah = byName('noah.');
+  const active = users.filter((u) => u !== lucas);
+  // How someone signed in then: Aisha has had an authenticator for two days only.
+  const amr = (u: { mfa: boolean }, at: number) => (u.mfa && !(u === aisha && at < now - 50 * 3_600_000) ? ['pwd', 'otp'] : ['pwd']);
   for (let d = 13; d >= 0; d--) {
     const dayStart = now - d * 86_400_000 - (now % 86_400_000); // midnight UTC, d days ago
     const weekend = [0, 6].includes(new Date(dayStart).getUTCDay());
     const count = weekend ? 6 + Math.floor(rand() * 6) : 28 + Math.floor(rand() * 14);
     for (let k = 0; k < count; k++) {
       const at = new Date(dayStart + (7 + rand() * 12) * 3_600_000);
-      if (at.getTime() > now) continue;
+      if (at.getTime() > now - 30_000) continue;
       const u = pick(active);
+      if (u === ben && at.getTime() > now - 3_600_000) continue; // someone is guessing this password right now
+      if (u === noah && at.getTime() < now - 47 * 3_600_000) continue; // not here yet
       const base = { at, userId: u.id, email: u.email, clientId: pick(firstParty), ip: ip(), userAgent: pick(AGENTS) };
       const roll = rand();
       if (roll < 0.06) events.push({ ...base, type: 'sign_in.failure', detail: { reason: 'wrong_password' } });
-      else if (roll < 0.08 && u.mfa) events.push({ ...base, type: 'mfa.challenge_failed', detail: {} });
-      events.push({ ...base, at: new Date(at.getTime() + 20_000), type: 'sign_in.success', detail: { amr: u.mfa ? ['pwd', 'otp'] : ['pwd'] } });
+      else if (roll < 0.08 && amr(u, at.getTime()).length > 1) events.push({ ...base, type: 'mfa.challenge_failed', detail: {} });
+      events.push({ ...base, at: new Date(at.getTime() + 20_000), type: 'sign_in.success', detail: { amr: amr(u, at.getTime()) } });
     }
     // Someone tries passwords against an account that doesn't exist.
     if (d % 3 === 1) {
@@ -112,14 +122,11 @@ async function main() {
       }
     }
   }
-  const byName = (n: string) => users.find((u) => u.email.startsWith(n))!;
   const story = (type: string, hoursAgo: number, who: { id: string; email: string } | null, detail: object, clientId?: string, agent = AGENTS[0], from = ip()) =>
     events.push({ type, at: new Date(now - hoursAgo * 3_600_000), userId: who?.id, email: who?.email, clientId, ip: from, userAgent: agent, detail });
-  const ben = byName('ben.'), maya = byName('maya.'), lucas = byName('lucas.'), jonas = byName('jonas.'), aisha = byName('aisha.');
-  for (let k = 0; k < 5; k++) story('sign_in.failure', 0.3 - k * 0.02, ben, { reason: 'wrong_password' }, DEMO_CLIENT_ID, AGENTS[4], '203.0.113.200');
-  story('account.locked', 0.22, ben, { after_failures: 5, minutes: 15 }, undefined, AGENTS[4], '203.0.113.200');
-  story('user.disabled', 72, lucas, { by: maya.email, sessions_ended: 2 }, undefined, AGENTS[0]);
-  story('session.revoked', 72, lucas, { by: maya.email, sessions: 2 });
+  events.push(...lockout(ben, lockAt));
+  story('user.disabled', 72, lucas, { by: maya.email, sessions_ended: 1 }, undefined, AGENTS[0]);
+  story('session.revoked', 72, lucas, { by: maya.email, sessions: 1 });
   story('token.reuse_detected', 30, jonas, { session: randomUUID() }, 'expenses-mobile', AGENTS[2]);
   story('mfa.enabled', 50, aisha, {});
   story('mfa.recovery_code_used', 20, byName('iris.'), {}, 'wiki', AGENTS[5]);
@@ -128,23 +135,35 @@ async function main() {
   story('consent.denied', 8, byName('nora.'), { scope: 'openid email profile' }, THIRD_PARTY_CLIENT_ID);
   story('client.created', 24 * 10, maya, { name: 'Acme Analytics' }, THIRD_PARTY_CLIENT_ID);
   story('user.role_changed', 24 * 6, byName('sam.'), { by: maya.email, from: 'user', to: 'admin' });
-  story('user.created', 24 * 2, byName('noah.'), { via: 'registration' });
+  story('user.created', 24 * 2, noah, { via: 'registration' });
+  story('sign_in.success', 24 * 2 - 0.05, noah, { amr: ['pwd'] }, 'wiki');
+  story('sign_in.success', 26, byName('grace.'), { amr: ['pwd'] }, THIRD_PARTY_CLIENT_ID, AGENTS[3]);
+  story('sign_in.success', 9, byName('dev.'), { amr: ['pwd', 'otp'] }, THIRD_PARTY_CLIENT_ID);
+  story('sign_in.success', 24 * 4, jonas, { amr: ['pwd'] }, 'expenses-mobile', AGENTS[2]);
+  story('sign_in.success', 24 * 9, lucas, { amr: ['pwd'] }, 'wiki', AGENTS[1]);
   events.sort((a, b) => a.at.getTime() - b.at.getTime());
   await prisma.auditEvent.createMany({ data: events });
+  const signIns = (u: { id: string }) => events.filter((e) => e.type === 'sign_in.success' && e.userId === u.id).reverse();
+  await Promise.all(users.map((u) => prisma.user.update({ where: { id: u.id }, data: { lastSignInAt: signIns(u)[0]?.at ?? null } })));
+
+  // Everyone with an authenticator has their recovery codes; Iris has used one of the eight.
+  const codeHash = () => createHash('sha256').update(randomUUID()).digest('hex');
+  const iris = byName('iris.');
+  await prisma.recoveryCode.createMany({
+    data: users.filter((u) => u.mfa).flatMap((u) => Array.from({ length: 8 }, (_, k) => ({ userId: u.id, codeHash: codeHash(), usedAt: u === iris && k === 0 ? new Date(now - 20 * 3_600_000) : null }))),
+  });
 
   for (const [who, scope] of [['grace.', 'openid email profile'], ['dev.', 'openid email']] as const) {
     await prisma.consent.create({ data: { userId: byName(who).id, clientId: THIRD_PARTY_CLIENT_ID, scope } });
   }
 
-  // Active sessions: most people are signed in on a laptop, some on a phone too.
+  // Active sessions: the latest sign-ins in the log, on a laptop and often on a phone too.
   const sessions = [];
   for (const u of active) {
-    const n = u.email.startsWith('ben.') ? 0 : 1 + Math.floor(rand() * 2.4);
-    for (let k = 0; k < n; k++) {
-      const created = now - rand() * 9 * 86_400_000;
+    for (const e of signIns(u).filter((e) => e.clientId !== THIRD_PARTY_CLIENT_ID).slice(0, 1 + Math.floor(rand() * 2.4))) {
       sessions.push({
-        id: randomUUID(), userId: u.id, clientId: pick(firstParty), amr: u.mfa ? ['pwd', 'otp'] : ['pwd'],
-        ip: ip(), userAgent: pick(AGENTS), createdAt: new Date(created), lastUsedAt: new Date(Math.max(created, now - rand() * 2 * 86_400_000)),
+        id: randomUUID(), userId: u.id, clientId: e.clientId!, amr: amr(u, e.at.getTime()), ip: e.ip, userAgent: e.userAgent,
+        createdAt: e.at, lastUsedAt: new Date(Math.max(e.at.getTime(), now - rand() * 2 * 86_400_000)),
       });
     }
   }

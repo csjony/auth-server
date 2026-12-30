@@ -9,6 +9,7 @@ import { generate } from 'otplib';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { config } from '../src/config';
+import { keepLockedOut, LOCKED_EMAIL } from '../src/demo';
 import { PrismaService } from '../src/prisma.service';
 
 const CLIENT = 'test-app';
@@ -365,5 +366,27 @@ describe('admin API', () => {
     const good = await http.post('/admin/api/clients').set(admin).send({ name: 'Reports', redirect_uris: ['https://reports.example.com/cb'] });
     assert.equal(good.status, 201, good.text);
     assert.match(good.body.id, /^reports-[0-9a-f]{6}$/);
+  });
+});
+
+describe('the demo', () => {
+  const locks = (email: string) => prisma.auditEvent.count({ where: { email, type: 'account.locked' } });
+  const ben = () => prisma.user.findUniqueOrThrow({ where: { email: LOCKED_EMAIL } });
+
+  it('locks its locked account again when the lock runs out, until an admin unlocks it', async () => {
+    const lapsed = new Date(Date.now() - 28 * 60_000);
+    await prisma.user.create({ data: { email: LOCKED_EMAIL, name: 'Ben Carter', passwordHash: 'x', lockedUntil: lapsed } });
+    await Promise.all([keepLockedOut(prisma), keepLockedOut(prisma)]); // two requests at once write it down once
+    const until = (await ben()).lockedUntil!.getTime();
+    assert.ok(until > Date.now() + 10 * 60_000 && until <= Date.now() + 15 * 60_000);
+    assert.equal(await locks(LOCKED_EMAIL), 1);
+    assert.equal(await prisma.auditEvent.count({ where: { email: LOCKED_EMAIL, type: 'sign_in.failure' } }), 5);
+
+    await keepLockedOut(prisma); // still locked: nothing to do
+    assert.equal((await ben()).lockedUntil!.getTime(), until);
+    await prisma.user.update({ where: { email: LOCKED_EMAIL }, data: { lockedUntil: null } });
+    await keepLockedOut(prisma); // unlocked by an admin: it stays open
+    assert.equal((await ben()).lockedUntil, null);
+    assert.equal(await locks(LOCKED_EMAIL), 1);
   });
 });

@@ -1,5 +1,6 @@
 // Opens the published page the way a visitor does and goes down every path of a sign-in: the console, an account
-// with two-step codes, a stolen token, consent, a lockout and the unlock. Then takes the pictures.
+// with two-step codes, a stolen token, consent, a lockout and the unlock. Then takes the pictures. First it checks that
+// the page's own advice, unlocking Ben, still holds for a visitor who comes back later or leaves the tab open.
 // Usage: node walk.mjs <page-url> <out-dir>
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -8,6 +9,74 @@ import AxeBuilder from '@axe-core/playwright';
 const [site, out] = process.argv.slice(2);
 const browser = await chromium.launch();
 const errors = [];
+
+/** Lets `minutes` pass for the server in this browser: its worker is asleep and everything it stored is that much older. */
+async function later(page, minutes) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('ServiceWorker.enable');
+  await cdp.send('ServiceWorker.stopAllWorkers');
+  await page.evaluate((ms) => new Promise((ok, no) => {
+    const open = indexedDB.open('auth-server', 1);
+    open.onerror = () => no(open.error);
+    open.onsuccess = () => {
+      const kv = open.result.transaction('kv', 'readwrite').objectStore('kv');
+      kv.get('state').onsuccess = (e) => {
+        const s = e.target.result;
+        s.at -= ms;
+        s.db = s.db.replace(/"\$date":(\d+)/g, (_, t) => `"$date":${t - ms}`);
+        kv.put(s, 'state').onsuccess = () => { open.result.close(); ok(); };
+      };
+    };
+  }), minutes * 60_000);
+}
+{
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  let page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  let app = page.frameLocator('#app');
+  const opened = async () => { await app.locator('.kpi').first().waitFor(); await page.locator('#cover').waitFor({ state: 'hidden' }); };
+  // What the page asks for has to be there, and what it says about Ben has to agree with itself.
+  const canUnlock = async (when) => {
+    assert.match(await page.locator('#try').innerText(), /Ben Carter just got locked out/, when);
+    await app.getByRole('link', { name: 'Overview' }).click();
+    await app.getByText('1 locked · 1 disabled').waitFor();
+    await app.getByRole('link', { name: 'Users' }).click();
+    await app.locator('tr[data-id]', { hasText: 'Ben Carter' }).click();
+    await app.getByRole('button', { name: 'Unlock' }).waitFor();
+    assert.match(await app.locator('.ev', { hasText: 'Account locked' }).first().innerText(), /just now|\b[1-9] min ago|\b1[0-5] min ago/, when);
+    assert.ok(await page.locator('#wire li').count() > 3, `${when}: the steps are listed`);
+    const last = await app.locator('.facts div', { hasText: 'Last sign-in' }).locator('b').innerText();
+    const signIn = await app.locator('.ev', { hasText: 'Signed in' }).first().locator('time, .meta').last().getAttribute('title').catch(() => null);
+    console.log(`${when}: Ben is locked and can be unlocked; last sign-in ${last}${signIn ? `, in the log ${signIn}` : ''}`);
+  };
+  await page.goto(site); await opened();
+  await canUnlock('first visit');
+  await later(page, 20);
+  await canUnlock('tab left open for 20 minutes');
+  await later(page, 20);
+  await page.reload(); await opened();
+  await canUnlock('reload 20 minutes later');
+  await later(page, 20);
+  await page.close();
+  page = await context.newPage(); app = page.frameLocator('#app');
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(site); await opened();
+  await canUnlock('new tab 20 minutes later');
+  await later(page, 45);
+  await app.getByRole('link', { name: 'Security log', exact: true }).click(); // the server begins again, and the page signs in again
+  await page.locator('#cover').waitFor({ state: 'visible' }); await opened();
+  await canUnlock('tab left open for 45 minutes');
+  await later(page, 60 * 24 * 3);
+  await page.reload(); await opened();
+  await canUnlock('three days later');
+  await app.getByRole('button', { name: 'Unlock' }).click();
+  await page.locator('#try', { hasText: 'Ben Carter can sign in again' }).waitFor();
+  await later(page, 20);
+  await page.reload(); await opened();
+  await app.getByText('0 locked · 1 disabled').waitFor();
+  assert.match(await page.locator('#try').innerText(), /Ben Carter can sign in again/, 'once unlocked, the advice moves on');
+  await context.close();
+}
 for (const [name, options] of [
   ['desktop', { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }],
   ['phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }],

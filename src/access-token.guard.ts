@@ -1,6 +1,9 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
+import { config } from './config';
+import { keepLockedOut } from './demo';
 import { KeysService } from './keys.service';
+import { PrismaService } from './prisma.service';
 import { UsersService } from './users.service';
 
 /** Lets a request through only with a valid access token (not an ID token) for an active user. */
@@ -31,12 +34,16 @@ export class AccessTokenGuard implements CanActivate {
 /** For the admin API: a valid access token, for a user with the admin role. */
 @Injectable()
 export class AdminGuard implements CanActivate {
-  constructor(private readonly access: AccessTokenGuard) {}
+  constructor(
+    private readonly access: AccessTokenGuard,
+    private readonly prisma: PrismaService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     await this.access.canActivate(context);
     const req = context.switchToHttp().getRequest<Request & { user: { role: string } }>();
     if (req.user.role !== 'admin') throw new ForbiddenException('Admins only');
+    if (config.demo) await keepLockedOut(this.prisma);
     return true;
   }
 }
