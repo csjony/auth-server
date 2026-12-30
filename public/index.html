@@ -23,7 +23,7 @@
   .try a { display: grid; gap: 6px; text-decoration: none; color: inherit; border: 1px solid #e6e8ef; border-radius: 16px; padding: 20px; background: #fff; transition: .15s; }
   .try a:hover { border-color: #5eb5aa; box-shadow: 0 12px 30px rgb(15 118 110 / .12); transform: translateY(-2px); }
   .try b { font-size: 17px; } .try span { color: #646b80; font-size: 14.5px; } .try em { font-style: normal; color: #0f766e; font-weight: 600; font-size: 14px; }
-  .demo { background: #e8f3f1; color: #134e4a; border-radius: 12px; padding: 12px 16px; font-size: 14.5px; margin-top: 18px; }
+  .hero p.demo { background: #e8f3f1; color: #134e4a; border-radius: 12px; padding: 12px 16px; font-size: 15px; width: fit-content; margin: 18px 0 0; }
   section.features { padding: 50px 0; } h2 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 22px; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; } .f { border: 1px solid #eef0f5; border-radius: 14px; padding: 18px 20px; } .f b { display: block; margin-bottom: 4px; } .f p { margin: 0; color: #5b6176; font-size: 14.5px; }
   .flow { background: #0b2a26; color: #c9cde0; padding: 50px 0; } .flow h2 { color: #fff; } .flow ol { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 0; list-style: none; counter-reset: s; }
@@ -48,7 +48,7 @@
   <p class="demo">Demo admin account: <b>demo@auth.example</b> · password <b>demo password 2026</b>. The company, people and history are made up and reset when the server restarts.</p>
 </div></header>
 
-<section class="features" id="features"><div class="wrap">
+<main><section class="features" id="features"><div class="wrap">
   <h2>What it does</h2>
   <div class="grid">
     <div class="f"><b>Authorization code + PKCE</b><p>Every app, public or not, proves it started the sign-in. Codes work once and expire in 60 seconds.</p></div>
@@ -87,6 +87,7 @@
     <tr><td>GET /health</td><td>Health check</td></tr>
   </table>
 </div></section>
+</main>
 <footer><div class="wrap">A portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering. <a href="https://github.com/csjony/auth-server">Source on GitHub</a></div></footer>
 </body>
 </html>
