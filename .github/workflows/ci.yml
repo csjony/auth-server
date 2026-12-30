@@ -34,6 +34,8 @@ jobs:
       - run: npx prisma generate
       - run: npx prisma migrate deploy
       - run: npm test
+      # The same end-to-end tests on the in-memory database that the copy in the browser uses.
+      - run: npm run test:memory
 
   docker:
     runs-on: ubuntu-latest

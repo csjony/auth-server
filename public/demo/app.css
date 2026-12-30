@@ -1,7 +1,7 @@
 :root { --bg: #f3f6f4; --panel: #fff; --line: #e1e8e4; --text: #14201a; --muted: #5d6b64; --brand: #0f766e; --brand-soft: #e6f4f1; --bad: #b91c1c; --warn: #b45309; }
 [hidden] { display: none !important; }
 * { box-sizing: border-box; }
-body { margin: 0; font: 15px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+body { margin: 0; font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
 a { color: var(--brand); }
 .banner { background: #0b2a26; color: #b9d9d2; font-size: 12.5px; padding: 7px 16px; text-align: center; } .banner a { color: #fff; }
 .wrap { max-width: 1060px; margin: 0 auto; padding: 0 20px; }
@@ -47,3 +47,8 @@ table.list { width: 100%; border-collapse: collapse; font-size: 14px; } .list td
 .inline { display: flex; gap: 8px; } .inline input { max-width: 160px; letter-spacing: .25em; text-align: center; }
 .log { padding-left: 20px; font-size: 14px; } .log li { margin-bottom: 6px; } .log .bad { color: var(--bad); }
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #14201a; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 60; }
+@media (max-width: 640px) {
+  header.top .wrap { flex-wrap: wrap; height: auto; padding-top: 10px; gap: 2px 12px; }
+  .tabs { order: 3; flex: 1 1 100%; overflow-x: auto; margin: 0 -8px; padding-bottom: 8px; } .tabs a { white-space: nowrap; }
+  .grid > *, .card { min-width: 0; } .secret { overflow-wrap: anywhere; } .kv td { overflow-wrap: anywhere; }
+}

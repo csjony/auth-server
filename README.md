@@ -4,7 +4,7 @@
 
 **An OAuth 2.1 and OpenID Connect server in NestJS: PKCE, MFA with recovery codes, consent, token reuse detection, sessions and an admin console.**
 
-<p><a href="https://csjony.github.io/auth-server/"><img alt="Tour: opens now" src="https://img.shields.io/badge/Tour-opens%20now-0f766e?style=for-the-badge"></a>
+<p><a href="https://csjony.github.io/auth-server/"><img alt="Demo: opens now" src="https://img.shields.io/badge/Demo-opens%20now-0f766e?style=for-the-badge"></a>
 <a href="https://auth-server-demo.onrender.com/"><img alt="Live console: may take a minute to wake" src="https://img.shields.io/badge/Live%20console-may%20take%20a%20minute%20to%20wake-1e293b?style=for-the-badge"></a></p>
 
 <p><a href="https://github.com/csjony/auth-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/auth-server/actions/workflows/ci.yml/badge.svg"></a>
@@ -20,9 +20,9 @@
 
 > Portfolio project, built with AI-assisted engineering.
 
-![Auth server walkthrough: the start page, the admin console, a locked account, MFA setup and the code step, consent, and a replayed refresh token caught](docs/walkthrough.gif)
+![Auth server walkthrough: the console, an account with two-step sign-in, a stolen token caught and the consent screen, each with its steps beside it](docs/walkthrough.gif)
 
-The live app runs on a free server that sleeps when idle, so the first visit can take about a minute; the data is made up and resets when it restarts. The demo site opens instantly: screenshots CI takes of the running app on every push.
+The demo opens at once: the server's own code answers inside your browser, and a list beside the app says what each click did. The company in it is made up.
 
 ## For reviewers
 
@@ -46,11 +46,13 @@ The live app runs on a free server that sleeps when idle, so the first visit can
 
 ## Demo
 
-**[Open the live demo](https://auth-server-demo.onrender.com/)**: admin sign-in `demo@auth.example`, password `demo password 2026`. It runs on a free server that sleeps when idle, so the first visit can take about a minute. The company (Northwind), its 25 people and their history are made up, and reset when the server restarts.
+**[Open the demo](https://csjony.github.io/auth-server/)**: it signs in to the admin console and shows each step of the sign-in as it happens. Then make an account in Notebook, turn on two-step codes (a phone on the page plays the authenticator), replay a stolen token, or connect Acme and see the consent screen.
 
-**[See it working](https://csjony.github.io/auth-server/)**: screenshots taken by CI, walking through the demo like a visitor.
+There is no server behind that page. [`demo/build.mjs`](demo/build.mjs) bundles the controllers and services from `src/` into a service worker, which answers `/authorize`, `/token` and the admin API with real redirects, Argon2id hashes and RS256 tokens. PostgreSQL is replaced by [a small in-memory database](demo/memory.cjs), and CI runs the same end-to-end tests against both. [Another check](.github/scripts/walk.mjs) goes down every path on the page, on a desktop and a phone.
 
-![Admin console overview](https://csjony.github.io/auth-server/shots/overview.png)
+**[Open the hosted server](https://auth-server-demo.onrender.com/)**: the same thing with PostgreSQL; sign in as `demo@auth.example`, password `demo password 2026`. It sleeps when idle, so the first visit can take about a minute, and the data resets when it restarts.
+
+[![The admin console, with the steps of the sign-in beside it](https://csjony.github.io/auth-server/shots/console.png)](https://csjony.github.io/auth-server/)
 
 The demo has three apps, each a plain page that signs in through the server like any outside app would:
 
@@ -138,7 +140,8 @@ src/
 prisma/schema.prisma      users, clients, codes, refresh tokens, sessions, consents, recovery codes, audit events
 prisma/demo.ts            the made-up company for the public demo
 public/                   start page, admin console, Notebook, Acme, and a shared OIDC client (shared/oidc.js)
-test/oidc.test.ts         end-to-end tests against PostgreSQL
+test/oidc.test.ts         end-to-end tests
+demo/                     the copy that runs in the browser: service worker, in-memory database, page
 ```
 
 ## Quick start
@@ -194,9 +197,10 @@ Or run the whole demo with Docker: `docker compose up --build`, then open `http:
 createdb auth_test
 DATABASE_URL=postgresql://postgres@localhost:5432/auth_test npx prisma migrate deploy
 DATABASE_URL=postgresql://postgres@localhost:5432/auth_test npm test
+npm run test:memory              # the same tests, no database needed
 ```
 
-20 end-to-end tests: discovery and JWKS (no private key published), the PKCE flow with ID token checks, unregistered redirect URIs, S256 only, wrong verifiers, single-use codes, equal answers for wrong password and unknown email, ID tokens refused as access tokens, refresh rotation and reuse detection, revocation, MFA with a code, one-time recovery codes, tickets refused for another request, lockout after five failures, consent asked once and `access_denied` on cancel, taking access back, ending a session from another device, admin-only API, disabling an account, and safe redirect URIs for new apps. CI runs them against PostgreSQL and builds the Docker image; the Demo site workflow runs the container and takes the screenshots.
+20 end-to-end tests: discovery and JWKS (no private key published), the PKCE flow with ID token checks, unregistered redirect URIs, S256 only, wrong verifiers, single-use codes, equal answers for wrong password and unknown email, ID tokens refused as access tokens, refresh rotation and reuse detection, revocation, MFA with a code, one-time recovery codes, tickets refused for another request, lockout after five failures, consent asked once and `access_denied` on cancel, taking access back, ending a session from another device, admin-only API, disabling an account, and safe redirect URIs for new apps. CI runs them against PostgreSQL and against the demo's in-memory database, and builds the Docker image; the Demo site workflow goes through the published page and takes the pictures.
 
 ## What I'd add next
 

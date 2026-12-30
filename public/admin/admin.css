@@ -120,3 +120,8 @@ table.t { width: 100%; border-collapse: collapse; } .t th { text-align: left; fo
   table.t.stack td.act:empty { display: none; }
   table.t.stack td.empty { grid-column: 1 / -1; }
 }
+@media (max-width: 760px) {
+  .ev { grid-template-columns: 28px minmax(0, 1fr); } .ev > :nth-child(3) { grid-column: 2; color: var(--muted); font-size: 12.5px; margin-top: -6px; } .ev > * { overflow-wrap: anywhere; min-width: 0; }
+  .profile { flex-wrap: wrap; } .profile > div:not(.actions):not(.avatar) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .profile .actions { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; } .facts { grid-template-columns: 1fr 1fr; }
+}
