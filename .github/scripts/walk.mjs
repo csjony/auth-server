@@ -77,6 +77,15 @@ async function later(page, minutes) {
   assert.match(await page.locator('#try').innerText(), /Ben Carter can sign in again/, 'once unlocked, the advice moves on');
   await context.close();
 }
+// On a slow computer the pages arrive in pieces; the console still has to open by itself, first time and after a reload.
+for (let i = 0; i < 4; i++) {
+  const page = await (await browser.newContext()).newPage();
+  page.on('pageerror', (e) => errors.push(`slow computer: ${e.message}`));
+  await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 14 });
+  for (const open of [() => page.goto(site), () => page.reload()]) { await open(); await page.frameLocator('#app').locator('.kpi').first().waitFor(); }
+  await page.context().close();
+}
+console.log('slow computer: signed in to the console 8 times out of 8');
 for (const [name, options] of [
   ['desktop', { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }],
   ['phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }],

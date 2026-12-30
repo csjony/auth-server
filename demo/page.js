@@ -86,7 +86,8 @@ const seen = (sel) => new Promise((ok, no) => {
   const t = Date.now();
   const look = () => {
     const el = frame.contentDocument?.querySelector(sel);
-    if (el && el.offsetParent !== null) ok(el); else if (Date.now() - t > 15_000) no(new Error(`${sel} did not show`)); else setTimeout(look, 40);
+    // Not before the whole page is there: a button pressed while it is still arriving finds no form to fill.
+    if (el && el.offsetParent !== null && el.ownerDocument.readyState === 'complete') ok(el); else if (Date.now() - t > 15_000) no(new Error(`${sel} did not show`)); else setTimeout(look, 40);
   };
   look();
 });
