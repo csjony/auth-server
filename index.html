@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auth Server: one sign-in for every app a company runs</title>
+<meta name="description" content="Sign in and watch each step: PKCE, two-step codes, consent, token rotation, and the admin console behind it. OAuth 2.1 and OpenID Connect in NestJS and PostgreSQL.">
+<meta property="og:title" content="Auth Server: one sign-in for every app a company runs">
+<meta property="og:description" content="Sign in and watch each step, then open the admin console behind it.">
+<meta property="og:image" content="https://csjony.github.io/auth-server/shots/console.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="30" height="30"> Auth Server</a>
+  <h1>One sign-in for every app a company runs. Use it, and see what each click does.</h1>
+  <nav><button type="button" id="about-open">How it runs here</button><a href="https://github.com/csjony/auth-server">Source</a></nav>
+</header>
+<main>
+  <section class="window" aria-label="Browser">
+    <div class="tabs" role="tablist" aria-label="Apps">
+      <button role="tab" type="button" data-app="admin" aria-selected="true"><b>Admin console</b><span>who can sign in</span></button>
+      <button role="tab" type="button" data-app="demo" aria-selected="false"><b>Notebook</b><span>the company's own app</span></button>
+      <button role="tab" type="button" data-app="acme" aria-selected="false"><b>Acme</b><span>an outside app</span></button>
+    </div>
+    <p class="address"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v6.5h-9z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span id="address">Starting the server in this browser</span></p>
+    <iframe id="app" title="The app that is open"></iframe>
+    <div class="cover" id="cover"><i></i><p id="cover-text">Starting the sign-in server in this browser</p></div>
+  </section>
+  <aside>
+    <p class="try" id="try"></p>
+    <section class="phone" id="phone" hidden aria-label="Authenticator">
+      <div><h2>Your phone</h2><p>It plays the authenticator app, so you don't need one.</p></div>
+      <output id="code">000000</output><i id="left"></i>
+    </section>
+    <h2 id="wire-title">What just happened</h2>
+    <ol id="wire" aria-live="polite" aria-labelledby="wire-title" tabindex="0"></ol>
+  </aside>
+</main>
+<dialog id="about">
+  <form method="dialog"><button aria-label="Close">×</button></form>
+  <h2>The server is in your browser</h2>
+  <p>The controllers and services of the NestJS project are bundled into a service worker, which answers <code>/authorize</code>, <code>/token</code> and the admin API on this site. Passwords are hashed with Argon2id and tokens are signed with a key made for you a moment ago. PostgreSQL is replaced by a small in-memory database, and the project's end-to-end tests run against both.</p>
+  <p>The company, its people and their history are made up. What you change stays in this browser and goes half an hour after your last click.</p>
+  <h3>Worth a look</h3>
+  <ul>
+    <li><b>Steal a token.</b> In Notebook, open Under the hood, get new tokens, then use the old refresh token.</li>
+    <li><b>Turn on two-step sign-in.</b> Make an account in Notebook. The phone on this page gives the codes.</li>
+    <li><b>Lock an account.</b> Get a password wrong five times with an account you made, then unlock it in the console.</li>
+  </ul>
+  <p class="links"><a href="https://github.com/csjony/auth-server/blob/main/src/tokens.service.ts">Token rotation</a> <a href="https://github.com/csjony/auth-server/blob/main/src/oidc.controller.ts">The sign-in steps</a> <a href="https://github.com/csjony/auth-server/blob/main/test/oidc.test.ts">The tests</a> <a id="live-link" href="https://auth-server-demo.onrender.com/">The hosted server</a></p>
+  <p class="small">The hosted server is on a free plan and can take a minute to wake. A portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering. MIT licensed.</p>
+</dialog>
+<script type="module" src="page.js"></script>
+</body>
+</html>
