@@ -2,7 +2,8 @@ import { Body, Controller, Get, Header, HttpCode, Post, Query, Req, Res, UseGuar
 import { Throttle } from '@nestjs/throttler';
 import { Client, User } from '@prisma/client';
 import { Request, Response } from 'express';
-import { AccessTokenGuard } from './access-token.guard';
+import { randomUUID } from 'node:crypto';
+import { AccessTokenGuard, AuthedRequest } from './access-token.guard';
 import { config } from './config';
 import { pkceMatches, sha256 } from './crypto.util';
 import { KeysService } from './keys.service';
@@ -14,7 +15,15 @@ import { AuditService, RequestInfo, requestInfo } from './audit.service';
 
 type AuthorizeParams = Record<string, string | undefined>;
 
+const SCOPES = ['openid', 'email', 'profile'];
+
+/** A parameter sent twice arrives as a list (and JSON can hold anything). OAuth allows each only once, so those are dropped. */
+const only = (p: Record<string, unknown> | undefined): AuthorizeParams =>
+  Object.fromEntries(Object.entries(p ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
+
 const authLimit = { default: { limit: config.authRateLimit, ttl: 60_000 } };
+
+const LOCKED = `Too many failed attempts. This account is locked for ${LOCK_MINUTES} minutes.`;
 
 /** Binds a step ticket to one authorization request. */
 const paramsHash = (p: Record<string, string | undefined>) =>
@@ -45,7 +54,7 @@ export class OidcController {
       code_challenge_methods_supported: ['S256'],
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['RS256'],
-      scopes_supported: ['openid', 'email', 'profile'],
+      scopes_supported: SCOPES,
       token_endpoint_auth_methods_supported: ['none'],
       claims_supported: ['sub', 'email', 'name', 'nonce', 'auth_time', 'amr'],
     };
@@ -77,7 +86,8 @@ export class OidcController {
   /** Errors that can safely go back to the (now verified) redirect URI. */
   private requestError(p: AuthorizeParams): string | undefined {
     if (p.response_type !== undefined && p.response_type !== 'code') return 'unsupported_response_type';
-    if (!p.scope?.split(' ').includes('openid')) return 'invalid_scope';
+    const scopes = p.scope?.split(' ') ?? [];
+    if (!scopes.includes('openid') || scopes.some((s) => !SCOPES.includes(s))) return 'invalid_scope';
     if (!p.code_challenge || p.code_challenge_method !== 'S256') return 'invalid_request';
     return undefined;
   }
@@ -90,7 +100,8 @@ export class OidcController {
 
   @Get('authorize')
   @Header('Cache-Control', 'no-store')
-  async authorizeForm(@Query() p: AuthorizeParams, @Res() res: Response) {
+  async authorizeForm(@Query() query: AuthorizeParams, @Res() res: Response) {
+    const p = only(query);
     const { client, error } = await this.checkClient(p);
     if (!client) return res.status(400).type('html').send(errorPage(error!));
     const requestError = this.requestError(p);
@@ -103,7 +114,8 @@ export class OidcController {
   @HttpCode(200)
   @Throttle(authLimit)
   @Header('Cache-Control', 'no-store')
-  async authorizeSubmit(@Body() p: AuthorizeParams, @Req() req: Request, @Res() res: Response) {
+  async authorizeSubmit(@Body() body: AuthorizeParams, @Req() req: Request, @Res() res: Response) {
+    const p = only(body);
     const { client, error } = await this.checkClient(p);
     if (!client) return res.status(400).type('html').send(errorPage(error!));
     const requestError = this.requestError(p);
@@ -121,7 +133,7 @@ export class OidcController {
       });
       const message =
         check.reason === 'locked'
-          ? `Too many failed attempts. This account is locked for ${LOCK_MINUTES} minutes.`
+          ? LOCKED
           : check.reason === 'disabled'
             ? 'This account has been disabled. Contact your administrator.'
             : // One message for a wrong email or a wrong password, so emails can't be probed.
@@ -140,22 +152,23 @@ export class OidcController {
   @HttpCode(200)
   @Throttle(authLimit)
   @Header('Cache-Control', 'no-store')
-  async authorizeMfa(@Body() p: AuthorizeParams, @Req() req: Request, @Res() res: Response) {
+  async authorizeMfa(@Body() body: AuthorizeParams, @Req() req: Request, @Res() res: Response) {
+    const p = only(body);
     const { client, error } = await this.checkClient(p);
     if (!client) return res.status(400).type('html').send(errorPage(error!));
     const user = await this.userFromTicket(p.ticket, 'mfa', p);
     if (!user) return res.status(400).type('html').send(loginPage(p, client, 'That took too long. Please sign in again.'));
     const info = requestInfo(req);
-    if (p.recovery_code) {
-      if (await this.users.useRecoveryCode(user, p.recovery_code)) {
-        await this.audit.log('mfa.recovery_code_used', { user, clientId: client.id, req: info });
-        return this.afterSecondFactor(res, req, p, client, user, ['pwd', 'otp']);
-      }
-    } else if (await this.users.checkTotp(user, p.otp)) {
+    // Six digits can be guessed, so a wrong code counts towards the lockout just like a wrong password.
+    const check = () => (p.recovery_code ? this.users.useRecoveryCode(user, p.recovery_code) : this.users.checkTotp(user, p.otp));
+    const result = await this.users.attempt(user, check, info);
+    if (result === 'ok') {
+      if (p.recovery_code) await this.audit.log('mfa.recovery_code_used', { user, clientId: client.id, req: info });
       return this.afterSecondFactor(res, req, p, client, user, ['pwd', 'otp']);
     }
     await this.audit.log('mfa.challenge_failed', { user, clientId: client.id, req: info });
-    res.status(401).type('html').send(mfaPage(p, client, p.ticket!, 'That code is not valid. Try the newest one from your app.'));
+    if (result === 'locked') return res.status(401).type('html').send(loginPage(p, client, LOCKED));
+    res.status(401).type('html').send(mfaPage(p, client, p.ticket!, 'That code is not valid, or was used already. Try the newest one from your app.'));
   }
 
   /** Step 3: the consent screen's answer. */
@@ -163,22 +176,22 @@ export class OidcController {
   @HttpCode(200)
   @Throttle(authLimit)
   @Header('Cache-Control', 'no-store')
-  async authorizeConsent(@Body() p: AuthorizeParams, @Req() req: Request, @Res() res: Response) {
+  async authorizeConsent(@Body() body: AuthorizeParams, @Req() req: Request, @Res() res: Response) {
+    const p = only(body);
     const { client, error } = await this.checkClient(p);
     if (!client) return res.status(400).type('html').send(errorPage(error!));
     const ticket = await this.readTicket(p.ticket, 'consent', p);
-    const user = ticket ? await this.users.findById(ticket.sub) : null;
+    const user = ticket ? await this.userFromTicket(p.ticket, 'consent', p) : null;
     if (!ticket || !user) return res.status(400).type('html').send(loginPage(p, client, 'That took too long. Please sign in again.'));
     const info = requestInfo(req);
     if (p.decision !== 'allow') {
       await this.audit.log('consent.denied', { user, clientId: client.id, req: info, detail: { scope: p.scope ?? '' } });
       return this.redirectWith(res, p.redirect_uri!, { error: 'access_denied', state: p.state, iss: config.issuer });
     }
-    await this.prisma.consent.upsert({
-      where: { userId_clientId: { userId: user.id, clientId: client.id } },
-      update: { scope: p.scope! },
-      create: { userId: user.id, clientId: client.id, scope: p.scope! },
-    });
+    const where = { userId_clientId: { userId: user.id, clientId: client.id } };
+    const had = (await this.prisma.consent.findUnique({ where }))?.scope.split(' ') ?? [];
+    const scope = [...new Set([...had, ...p.scope!.split(' ')])].join(' '); // adds to what was agreed before
+    await this.prisma.consent.upsert({ where, update: { scope }, create: { userId: user.id, clientId: client.id, scope } });
     await this.audit.log('consent.granted', { user, clientId: client.id, req: info, detail: { scope: p.scope ?? '' } });
     return this.finish(res, info, p, client, user, ticket.amr);
   }
@@ -205,6 +218,7 @@ export class OidcController {
       scope: p.scope!,
       nonce: p.nonce,
       codeChallenge: p.code_challenge!,
+      amr,
     });
     this.redirectWith(res, p.redirect_uri!, { code, state: p.state, iss: config.issuer });
   }
@@ -237,20 +251,20 @@ export class OidcController {
   @Post('token')
   @HttpCode(200)
   @Throttle(authLimit)
-  async token(@Body() body: Record<string, string | undefined>, @Req() req: Request, @Res() res: Response) {
+  async token(@Body() sent: Record<string, string | undefined>, @Req() req: Request, @Res() res: Response) {
+    const body = only(sent);
     // Token responses must never be cached (RFC 6749 §5.1).
     res.setHeader('Cache-Control', 'no-store');
     try {
       const clientId = body.client_id;
-      if (!clientId || !(await this.prisma.client.findUnique({ where: { id: clientId } }))) {
-        throw new OAuthError('invalid_client', 'Unknown client');
-      }
+      const client = clientId ? await this.prisma.client.findUnique({ where: { id: clientId } }) : null;
+      if (!client) throw new OAuthError('invalid_client', 'Unknown client');
       if (body.grant_type === 'authorization_code') {
-        return res.json(await this.exchangeCode(body, clientId, requestInfo(req)));
+        return res.json(await this.exchangeCode(body, client, requestInfo(req)));
       }
       if (body.grant_type === 'refresh_token') {
         if (!body.refresh_token) throw new OAuthError('invalid_request', 'refresh_token is required');
-        return res.json(await this.tokens.rotateRefreshToken(body.refresh_token, clientId, requestInfo(req)));
+        return res.json(await this.tokens.rotateRefreshToken(body.refresh_token, client, requestInfo(req)));
       }
       throw new OAuthError('unsupported_grant_type', 'Use authorization_code or refresh_token');
     } catch (err) {
@@ -264,44 +278,43 @@ export class OidcController {
     }
   }
 
-  private async exchangeCode(body: Record<string, string | undefined>, clientId: string, info: RequestInfo) {
+  private async exchangeCode(body: AuthorizeParams, client: Client, info: RequestInfo) {
     if (!body.code || !body.code_verifier || !body.redirect_uri) {
       throw new OAuthError('invalid_request', 'code, code_verifier and redirect_uri are required');
     }
     const codeHash = sha256(body.code);
     const stored = await this.tokens.findCode(codeHash);
-    const valid =
-      stored &&
-      stored.clientId === clientId &&
-      stored.redirectUri === body.redirect_uri &&
-      stored.expiresAt > new Date() &&
-      pkceMatches(body.code_verifier, stored.codeChallenge);
-    // consumeCode is atomic, so a code can be exchanged once even under parallel requests.
-    if (!valid || !(await this.tokens.consumeCode(codeHash))) {
-      throw new OAuthError('invalid_grant', 'Invalid, expired or already used code');
-    }
+    const invalid = new OAuthError('invalid_grant', 'Invalid, expired or already used code');
+    if (!stored || stored.clientId !== client.id || stored.redirectUri !== body.redirect_uri || !pkceMatches(body.code_verifier, stored.codeChallenge)) throw invalid;
     const user = await this.users.findById(stored.userId);
     if (!user || user.disabledAt) throw new OAuthError('invalid_grant', 'User no longer exists or is disabled');
-    return this.tokens.issueTokens({
-      user,
-      clientId,
-      scope: stored.scope,
-      nonce: stored.nonce,
-      withIdToken: true,
-      req: info,
-    });
+    const familyId = randomUUID();
+    // consumeCode is atomic, so a code can be exchanged once even under parallel requests.
+    if (stored.expiresAt > new Date() && (await this.tokens.consumeCode(codeHash, familyId))) {
+      const signIn = { nonce: stored.nonce, amr: stored.amr, at: stored.authTime, req: info };
+      return this.tokens.issueTokens({ user, client, scope: stored.scope, familyId, signIn });
+    }
+    // A used code with the right verifier: two parties hold both, so the sign-in it started ends (RFC 6749 §4.1.2).
+    const used = await this.tokens.findCode(codeHash);
+    if (used?.sessionId) {
+      await this.tokens.revokeFamily(used.sessionId, 'code_reuse');
+      await this.audit.log('token.reuse_detected', { user, clientId: client.id, req: info, detail: { session: used.sessionId, kind: 'authorization_code' } });
+    }
+    throw invalid;
   }
 
+  /** Only what the person agreed to share: the scopes of the token, as in the ID token. */
   @Get('userinfo')
   @UseGuards(AccessTokenGuard)
-  userinfo(@Req() req: Request & { user: User }) {
-    return { sub: req.user.id, email: req.user.email, name: req.user.name };
+  userinfo(@Req() req: AuthedRequest) {
+    const { user, scopes } = req;
+    return { sub: user.id, ...(scopes.includes('email') ? { email: user.email } : {}), ...(scopes.includes('profile') ? { name: user.name } : {}) };
   }
 
   @Post('revoke')
   @HttpCode(200)
-  async revoke(@Body('token') token: string | undefined, @Req() req: Request) {
-    if (token) await this.tokens.revoke(token, requestInfo(req));
+  async revoke(@Body('token') token: unknown, @Req() req: Request) {
+    if (typeof token === 'string') await this.tokens.revoke(token, requestInfo(req));
     return {};
   }
 }

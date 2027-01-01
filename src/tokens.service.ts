@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { User } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { Client, User } from '@prisma/client';
 import { AuditService, RequestInfo } from './audit.service';
 import { config } from './config';
 import { randomToken, sha256 } from './crypto.util';
@@ -40,6 +39,7 @@ export class TokensService {
     scope: string;
     nonce?: string;
     codeChallenge: string;
+    amr: string[];
   }): Promise<string> {
     const code = randomToken();
     await this.prisma.authorizationCode.create({
@@ -51,17 +51,18 @@ export class TokensService {
         scope: params.scope,
         nonce: params.nonce,
         codeChallenge: params.codeChallenge,
+        amr: params.amr,
         expiresAt: new Date(Date.now() + config.authCodeTtlSeconds * 1000),
       },
     });
     return code;
   }
 
-  /** Marks a code used. Returns false if it was already used (atomic: one winner). */
-  async consumeCode(codeHash: string): Promise<boolean> {
+  /** Marks a code used and notes the session it starts. Returns false if it was already used (atomic: one winner). */
+  async consumeCode(codeHash: string, sessionId: string): Promise<boolean> {
     const { count } = await this.prisma.authorizationCode.updateMany({
       where: { codeHash, usedAt: null },
-      data: { usedAt: new Date() },
+      data: { usedAt: new Date(), sessionId },
     });
     return count === 1;
   }
@@ -72,25 +73,24 @@ export class TokensService {
 
   async issueTokens(params: {
     user: User;
-    clientId: string;
+    client: Client;
     scope: string;
-    nonce?: string | null;
-    familyId?: string;
-    withIdToken: boolean;
-    // A new sign-in starts a session; refreshes keep the existing one.
-    req?: RequestInfo;
+    familyId: string;
+    // A new sign-in starts a session and gets an ID token; refreshes keep the existing one.
+    signIn?: { nonce: string | null; amr: string[]; at: Date; req?: RequestInfo };
   }): Promise<TokenResponse> {
-    const { user, clientId, scope } = params;
-    const amr = user.totpEnabled ? ['pwd', 'otp'] : ['pwd'];
-    const familyId = params.familyId ?? randomUUID();
-    if (!params.familyId) {
+    const { user, scope, familyId, signIn } = params;
+    const clientId = params.client.id;
+    if (signIn) {
       await this.prisma.session.create({
-        data: { id: familyId, userId: user.id, clientId, amr, ip: params.req?.ip ?? '', userAgent: params.req?.userAgent ?? '' },
+        data: { id: familyId, userId: user.id, clientId, amr: signIn.amr, ip: signIn.req?.ip ?? '', userAgent: signIn.req?.userAgent ?? '' },
       });
     }
     const accessToken = await this.keys.sign(
-      { sub: user.id, scope, client_id: clientId, token_use: 'access' },
-      clientId,
+      { sub: user.id, scope, client_id: clientId, sid: familyId, token_use: 'access' },
+      // Only this company's own apps get a token that is meant for this server's account and admin APIs.
+      // Without that line, an outside app an admin signs in to could run the admin API with their token.
+      params.client.firstParty ? [clientId, config.issuer] : clientId,
       config.accessTokenTtlSeconds,
     );
     const refreshToken = randomToken();
@@ -111,15 +111,15 @@ export class TokensService {
       refresh_token: refreshToken,
       scope,
     };
-    if (params.withIdToken) {
+    if (signIn) {
       const claims: Record<string, unknown> = {
         sub: user.id,
-        auth_time: Math.floor(Date.now() / 1000),
-        amr,
+        auth_time: Math.floor(signIn.at.getTime() / 1000),
+        amr: signIn.amr,
         // The session id, so an app can tell which of the user's sessions is its own.
         sid: familyId,
       };
-      if (params.nonce) claims.nonce = params.nonce;
+      if (signIn.nonce) claims.nonce = signIn.nonce;
       if (scope.split(' ').includes('email')) claims.email = user.email;
       if (scope.split(' ').includes('profile')) claims.name = user.name;
       response.id_token = await this.keys.sign(claims, clientId, config.idTokenTtlSeconds);
@@ -132,7 +132,8 @@ export class TokensService {
    * Each refresh token works once. If an already-used token comes back, someone
    * may have stolen it, so every token in that sign-in's family is revoked.
    */
-  async rotateRefreshToken(token: string, clientId: string, req?: RequestInfo): Promise<TokenResponse> {
+  async rotateRefreshToken(token: string, client: Client, req?: RequestInfo): Promise<TokenResponse> {
+    const clientId = client.id;
     const tokenHash = sha256(token);
     const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash }, include: { user: true } });
     if (!stored || stored.clientId !== clientId) {
@@ -159,14 +160,24 @@ export class TokensService {
       });
       throw new OAuthError('invalid_grant', 'Refresh token reuse detected; this sign-in was revoked');
     }
-    await this.prisma.session.updateMany({ where: { id: stored.familyId }, data: { lastUsedAt: new Date() } });
-    return this.issueTokens({
-      user: stored.user,
-      clientId,
-      scope: stored.scope,
-      familyId: stored.familyId,
-      withIdToken: false,
+    // The session has the last word: it may have been ended while this request was on its way.
+    const oldest = new Date(Date.now() - config.sessionMaxDays * 86_400_000);
+    const live = await this.prisma.session.updateMany({
+      where: { id: stored.familyId, revokedAt: null, createdAt: { gt: oldest } },
+      data: { lastUsedAt: new Date() },
     });
+    if (!live.count) {
+      await this.revokeFamily(stored.familyId, 'expired');
+      throw new OAuthError('invalid_grant', 'This sign-in has ended');
+    }
+    return this.issueTokens({ user: stored.user, client, scope: stored.scope, familyId: stored.familyId });
+  }
+
+  /** Deletes codes and refresh tokens that stopped mattering a day ago, so the tables don't grow for ever. */
+  async cleanUp() {
+    const old = { expiresAt: { lt: new Date(Date.now() - 86_400_000) } };
+    await this.prisma.authorizationCode.deleteMany({ where: old });
+    await this.prisma.refreshToken.deleteMany({ where: old });
   }
 
   /** Ends a session: every refresh token from that sign-in stops working. */
@@ -181,9 +192,9 @@ export class TokensService {
     ]);
   }
 
-  /** Ends every session a user has, e.g. after a password reset or when they're disabled. */
-  async revokeAllForUser(userId: string, reason: string) {
-    const sessions = await this.prisma.session.findMany({ where: { userId, revokedAt: null }, select: { id: true } });
+  /** Ends every session a user has (but one, if given), e.g. after a password change or when they're disabled. */
+  async revokeAllForUser(userId: string, reason: string, exceptId?: string) {
+    const sessions = await this.prisma.session.findMany({ where: { userId, revokedAt: null, id: { not: exceptId ?? '' } }, select: { id: true } });
     for (const s of sessions) await this.revokeFamily(s.id, reason);
     return sessions.length;
   }

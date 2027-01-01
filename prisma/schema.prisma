@@ -17,7 +17,9 @@ model User {
   // TOTP secret for MFA. Set during setup, used only once totpEnabled is true.
   totpSecret     String?
   totpEnabled    Boolean             @default(false)
-  // Failed passwords in a row; five lock the account for 15 minutes.
+  // The time step of the last code used to sign in. That code, or an older one, won't work again.
+  totpLastStep   Int?
+  // Failed passwords and codes in a row; five lock the account for 15 minutes.
   failedAttempts Int                 @default(0)
   lockedUntil    DateTime?
   disabledAt     DateTime?
@@ -115,9 +117,16 @@ model AuthorizationCode {
   scope         String
   nonce         String?
   codeChallenge String
+  // How and when the person signed in, for the ID token.
+  amr           String[]  @default(["pwd"])
+  authTime      DateTime  @default(now())
   expiresAt     DateTime
   usedAt        DateTime?
+  // The session this code started. If the code comes back, that session ends.
+  sessionId     String?
   createdAt     DateTime  @default(now())
+
+  @@index([expiresAt])
 }
 
 // Refresh tokens rotate on every use. All tokens from one sign-in share a familyId,
@@ -135,4 +144,5 @@ model RefreshToken {
   createdAt   DateTime  @default(now())
 
   @@index([familyId])
+  @@index([expiresAt])
 }

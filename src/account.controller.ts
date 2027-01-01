@@ -13,9 +13,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { User } from '@prisma/client';
 import { Request } from 'express';
-import { AccessTokenGuard } from './access-token.guard';
+import { AuthedRequest as Authed, FirstPartyGuard } from './access-token.guard';
 import { AuditService, requestInfo } from './audit.service';
 import { config } from './config';
 import { DEMO_EMAIL } from './demo';
@@ -24,7 +23,6 @@ import { TokensService } from './tokens.service';
 import { UsersService } from './users.service';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-type Authed = Request & { user: User };
 
 /** Self-service for the signed-in user: profile, MFA, recovery codes, sessions and app access. */
 @Controller('account')
@@ -43,15 +41,33 @@ export class AccountController {
     if (typeof email !== 'string' || !EMAIL.test(email) || email.length > 254) {
       throw new BadRequestException('A valid email is required');
     }
-    if (typeof password !== 'string' || password.length < 10 || password.length > 128) {
-      throw new BadRequestException('Password must be 10 to 128 characters');
-    }
-    const user = await this.users.register(email, password, typeof name === 'string' ? name : '', requestInfo(req));
+    const user = await this.users.register(email, this.newPassword(password), typeof name === 'string' ? name : '', requestInfo(req));
     return { id: user.id, email: user.email };
   }
 
+  private newPassword(password: unknown): string {
+    if (typeof password !== 'string' || password.length < 10 || password.length > 128) {
+      throw new BadRequestException('Password must be 10 to 128 characters');
+    }
+    return password;
+  }
+
+  /** Needs the current password, which counts towards the lockout like any other guess. Every other session ends. */
+  @Post('password')
+  @HttpCode(200)
+  @UseGuards(FirstPartyGuard)
+  @Throttle({ default: { limit: config.authRateLimit, ttl: 60_000 } })
+  async changePassword(@Req() req: Authed, @Body() body: { current?: unknown; password?: unknown }) {
+    if (config.demo && req.user.email === DEMO_EMAIL) throw new ForbiddenException('The shared demo account keeps its password.');
+    const password = this.newPassword(body.password);
+    const check = await this.users.checkPassword(req.user.email, String(body.current ?? ''), requestInfo(req));
+    if (!check.ok) throw new ForbiddenException(check.reason === 'locked' ? 'Too many wrong passwords. Try again later.' : 'The current password is wrong');
+    await this.users.changePassword(req.user, password, requestInfo(req));
+    return { ok: true, sessions_ended: await this.tokens.revokeAllForUser(req.user.id, 'password_changed', req.sid) };
+  }
+
   @Get('me')
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   async me(@Req() req: Authed) {
     const u = req.user;
     const [sessions, consents, codesLeft] = await Promise.all([
@@ -84,9 +100,15 @@ export class AccountController {
     };
   }
 
+  /** A current code from the app, with the same five tries as at sign-in. */
+  private async needCode(req: Authed, code?: string) {
+    const result = await this.users.attempt(req.user, () => this.users.checkTotp(req.user, code), requestInfo(req));
+    if (result !== 'ok') throw new BadRequestException(result === 'locked' ? 'Too many wrong codes. Try again later.' : 'That code is not valid, or was used already. Wait for the next one.');
+  }
+
   /** Step 1 of MFA: an authenticator link and its QR code. */
   @Post('mfa/setup')
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   setupMfa(@Req() req: Authed) {
     if (req.user.totpEnabled) throw new BadRequestException('MFA is already on. Turn it off first to set up a new app.');
     if (config.demo && req.user.email === DEMO_EMAIL) {
@@ -97,7 +119,7 @@ export class AccountController {
 
   /** Step 2: prove the app works with a current code. MFA is on from then on. */
   @Post('mfa/enable')
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   async enableMfa(@Req() req: Authed, @Body('code') code?: string) {
     const codes = code ? await this.users.enableTotp(req.user, code, requestInfo(req)) : null;
     if (!codes) throw new BadRequestException('That code is not valid');
@@ -106,20 +128,20 @@ export class AccountController {
 
   @Post('mfa/disable')
   @HttpCode(200)
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   async disableMfa(@Req() req: Authed, @Body('code') code?: string) {
     if (!req.user.totpEnabled) return { mfa: 'disabled' };
-    if (!(await this.users.checkTotp(req.user, code))) throw new BadRequestException('That code is not valid');
+    await this.needCode(req, code);
     await this.users.disableTotp(req.user, requestInfo(req));
     return { mfa: 'disabled' };
   }
 
   /** New recovery codes replace the old ones. Needs a current authenticator code. */
   @Post('recovery-codes')
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   async recoveryCodes(@Req() req: Authed, @Body('code') code?: string) {
     if (!req.user.totpEnabled) throw new BadRequestException('Turn on MFA first');
-    if (!(await this.users.checkTotp(req.user, code))) throw new BadRequestException('That code is not valid');
+    await this.needCode(req, code);
     const codes = await this.users.newRecoveryCodes(req.user);
     await this.audit.log('recovery_codes.regenerated', { user: req.user, req: requestInfo(req) });
     return { recovery_codes: codes };
@@ -127,7 +149,7 @@ export class AccountController {
 
   @Delete('sessions/:id')
   @HttpCode(204)
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   async endSession(@Req() req: Authed, @Param('id') id: string) {
     const session = await this.prisma.session.findFirst({ where: { id, userId: req.user.id } });
     if (!session) throw new NotFoundException();
@@ -138,7 +160,7 @@ export class AccountController {
   /** Takes an app's access back: its consent and every session it has. */
   @Delete('consents/:clientId')
   @HttpCode(204)
-  @UseGuards(AccessTokenGuard)
+  @UseGuards(FirstPartyGuard)
   async revokeConsent(@Req() req: Authed, @Param('clientId') clientId: string) {
     const { count } = await this.prisma.consent.deleteMany({ where: { userId: req.user.id, clientId } });
     if (!count) throw new NotFoundException();

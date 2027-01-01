@@ -10,13 +10,13 @@ const { randomUUID } = require('node:crypto');
 const now = () => new Date();
 const uuid = () => randomUUID();
 const MODELS = {
-  user: { key: ['id'], unique: ['email'], defaults: { id: uuid, name: '', role: 'user', totpSecret: null, totpEnabled: false, failedAttempts: 0, lockedUntil: null, disabledAt: null, lastSignInAt: null, createdAt: now } },
+  user: { key: ['id'], unique: ['email'], defaults: { id: uuid, name: '', role: 'user', totpSecret: null, totpEnabled: false, totpLastStep: null, failedAttempts: 0, lockedUntil: null, disabledAt: null, lastSignInAt: null, createdAt: now } },
   recoveryCode: { key: ['id'], defaults: { id: uuid, usedAt: null, createdAt: now } },
   consent: { key: ['userId', 'clientId'], defaults: { createdAt: now, updatedAt: now }, touch: 'updatedAt' },
   session: { key: ['id'], defaults: { ip: '', userAgent: '', createdAt: now, lastUsedAt: now, revokedAt: null, revokedReason: null } },
   auditEvent: { key: ['id'], serial: true, defaults: { at: now, userId: null, email: null, clientId: null, ip: '', userAgent: '', detail: {} } },
   client: { key: ['id'], defaults: { description: '', redirectUris: [], firstParty: false, color: '#4f46e5', createdAt: now } },
-  authorizationCode: { key: ['codeHash'], defaults: { nonce: null, usedAt: null, createdAt: now } },
+  authorizationCode: { key: ['codeHash'], defaults: { nonce: null, amr: ['pwd'], authTime: now, usedAt: null, sessionId: null, createdAt: now } },
   refreshToken: { key: ['tokenHash'], defaults: { usedAt: null, revokedAt: null, createdAt: now } },
 };
 // Rows that go when the row they belong to goes.
@@ -119,7 +119,7 @@ class PrismaClient {
     if (rows.length) this.#changed(model, null);
   }
   #patch(model, row, data) {
-    for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v;
+    for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v?.increment !== undefined ? row[k] + v.increment : v?.decrement !== undefined ? row[k] - v.decrement : v;
     if (MODELS[model].touch) row[MODELS[model].touch] = new Date();
     this.#changed(model, row);
     return row;

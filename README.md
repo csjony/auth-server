@@ -30,18 +30,20 @@ The demo opens at once: the server's own code answers inside your browser, and a
 
 - Standards work: authorization code flow with PKCE (S256 only), RS256 ID tokens, discovery and a published JWKS.
 - Refresh token rotation with reuse detection, as the OAuth Security BCP recommends: reusing a token revokes its whole sign-in.
-- Account protection: lockout after repeated wrong passwords, TOTP MFA with one-time recovery codes, and a security log.
+- Account protection: a lockout that holds when thirty guesses arrive at once, TOTP codes that work only once, one-time recovery codes, and a security log.
+- Tokens that fit their reader: an outside app's token says who someone is and can't touch the account or admin API, even when that someone is an admin.
 - End-to-end tests that drive the real flows against PostgreSQL.
 
 **Code worth reading**
 
 | File | Why |
 | --- | --- |
-| [`src/tokens.service.ts`](src/tokens.service.ts#L131) | Refresh token rotation and reuse detection |
+| [`src/tokens.service.ts`](src/tokens.service.ts) | Refresh token rotation and reuse detection |
 | [`src/oidc.controller.ts`](src/oidc.controller.ts) | Authorize, token, userinfo and discovery endpoints |
 | [`src/crypto.util.ts`](src/crypto.util.ts) | PKCE check, hashing and constant-time comparisons |
 | [`src/keys.service.ts`](src/keys.service.ts) | The signing key and the JWKS it publishes |
-| [`src/users.service.ts`](src/users.service.ts#L42) | Password check with lockout |
+| [`src/users.service.ts`](src/users.service.ts) | Lockout that counts a guess before checking it, and codes that work once |
+| [`src/access-token.guard.ts`](src/access-token.guard.ts) | Who a token was made for, and whether its session is still alive |
 | [`test/oidc.test.ts`](test/oidc.test.ts) | End-to-end tests of the OAuth and OIDC flows |
 
 ## Demo
@@ -67,20 +69,21 @@ The demo has three apps, each a plain page that signs in through the server like
 **Standards**
 - **Authorization code flow with PKCE (S256)**, required for every client, as OAuth 2.1 says
 - **OpenID Connect:** ID tokens with `nonce`, `auth_time`, `amr` and `sid`, discovery, JWKS and `/userinfo`
-- **RS256-signed JWTs**, with the key id from the key's own thumbprint
-- **Refresh token rotation with reuse detection:** each refresh token works once; an old one coming back ends the whole sign-in
+- **RS256-signed JWTs**, with the key id from the key's own thumbprint, and key rotation: the previous key stays published until its last tokens expire
+- **Refresh token rotation with reuse detection:** each refresh token works once; an old one coming back ends the whole sign-in, and so does an authorization code that comes back with its verifier
 - **Token revocation** (RFC 7009)
 
 **Sign-in**
 - A multi-step sign-in: password, then a TOTP code when MFA is on, then consent for third-party apps. Each step hands over a **signed 5-minute ticket bound to that exact request**, so the password is never sent twice and a ticket can't be reused for another app or redirect
 - **MFA:** set up with a QR code, confirmed with a first code, plus **8 one-time recovery codes** stored only as SHA-256 hashes
-- **Lockout:** five wrong passwords in a row lock the account for 15 minutes, on top of per-IP rate limits
+- **Lockout:** five wrong passwords or codes in a row lock the account for 15 minutes, on top of per-IP rate limits
 - The same message for a wrong email or a wrong password, and a dummy Argon2 check for unknown emails so timing doesn't tell
 - **Consent:** first-party apps skip it; third-party apps ask once for their scopes. Denying sends the app `access_denied`
 
 **Accounts and sessions**
 - One **session** per sign-in per device (the refresh token family), with app, device, IP and MFA use
-- People can see and end their own sessions, and take an app's access back, which also signs that app out
+- People can see and end their own sessions, and take an app's access back, which also signs that app out. An ended session's access token stops at once
+- A new password needs the old one and ends every other session; any sign-in ends after 90 days
 - Disabled accounts can't sign in, and their access tokens stop working at once
 
 **Admin console and API** (`/admin/api/*`, admin role required)
@@ -88,7 +91,7 @@ The demo has three apps, each a plain page that signs in through the server like
 - Users: search and filters; unlock, reset MFA, end all sessions, change role, disable or enable (never yourself)
 - Sessions across everyone, with an End button
 - Apps: register and edit clients; redirect URIs must be HTTPS (or `http://localhost`) without fragments
-- **Security log** of 22 event types, from `sign_in.failure` with its reason to `token.reuse_detected` and every admin action, with IP and device
+- **Security log** of 23 event types, from `sign_in.failure` with its reason to `token.reuse_detected` and every admin action, with IP and device
 
 ## Architecture
 
@@ -171,9 +174,10 @@ Or run the whole demo with Docker: `docker compose up --build`, then open `http:
 | GET | `/authorize` | Checks the client and redirect URI, then shows the sign-in page |
 | POST | `/authorize`, `/authorize/mfa`, `/authorize/consent` | The sign-in steps; the last one redirects back with a code |
 | POST | `/token` | `authorization_code` (with `code_verifier`) or `refresh_token` |
-| GET | `/userinfo` | The signed-in person, with a bearer access token |
+| GET | `/userinfo` | The signed-in person, with a bearer access token: the email and name only if those scopes were agreed to |
 | POST | `/revoke` | Signs out: revokes the refresh token's whole session |
 | POST | `/account/register` | Creates an account |
+| POST | `/account/password` | A new password; needs the current one |
 | GET | `/account/me` | Profile, MFA state, sessions and app access |
 | POST | `/account/mfa/setup`, `/mfa/enable`, `/mfa/disable` | MFA with a QR code; enabling returns recovery codes |
 | POST | `/account/recovery-codes` | New recovery codes (needs a current code) |
@@ -184,7 +188,11 @@ Or run the whole demo with Docker: `docker compose up --build`, then open `http:
 ## Security decisions
 
 - Codes, refresh tokens and recovery codes are stored as SHA-256 hashes, so a database leak gives no usable tokens.
-- Token checks pin the algorithm and check issuer and expiry. Access tokens carry `token_use: access`, so an ID token can't be used in its place, and step tickets carry their own audience.
+- Token checks pin the algorithm and check issuer, expiry and session. Access tokens carry `token_use: access`, so an ID token can't be used in its place, and step tickets carry their own audience.
+- Only first-party apps get a token whose audience includes this server, and the account and admin APIs accept no other. Without that, an outside app an admin signs in to could run the admin API.
+- A guess is counted before it's checked, so parallel guesses can't slip past the lockout, and a right password doesn't clear the count until the second step is done too.
+- Authenticator secrets are encrypted in the database (AES-256-GCM, bound to their user) when `DATA_KEY` is set.
+- `/token`, `/userinfo`, `/revoke` and the discovery documents allow any origin, because browser apps on other sites need them and they use no cookies. The account and admin APIs don't.
 - Lockout counts failures per account, rate limits count requests per IP, and both show up in the security log. The public demo's shared admin account is exempt from lockout and can't turn on MFA, so one visitor can't lock out the rest.
 - Disabling an account ends its sessions at once, and every API call checks the account is still active.
 - An admin can't disable themselves or change their own role; built-in apps can't be deleted.
@@ -200,12 +208,11 @@ DATABASE_URL=postgresql://postgres@localhost:5432/auth_test npm test
 npm run test:memory              # the same tests, no database needed
 ```
 
-20 end-to-end tests: discovery and JWKS (no private key published), the PKCE flow with ID token checks, unregistered redirect URIs, S256 only, wrong verifiers, single-use codes, equal answers for wrong password and unknown email, ID tokens refused as access tokens, refresh rotation and reuse detection, revocation, MFA with a code, one-time recovery codes, tickets refused for another request, lockout after five failures, consent asked once and `access_denied` on cancel, taking access back, ending a session from another device, admin-only API, disabling an account, and safe redirect URIs for new apps. CI runs them against PostgreSQL and against the demo's in-memory database, and builds the Docker image; the Demo site workflow goes through the published page and takes the pictures.
+33 end-to-end tests: discovery and JWKS (no private key published), the PKCE flow with ID token checks, unregistered redirect URIs, S256 only, wrong verifiers, single-use codes, equal answers for wrong password and unknown email, ID tokens refused as access tokens, refresh rotation and reuse detection, revocation, MFA with a code, one-time recovery codes, tickets refused for another request, lockout after five wrong passwords or codes and under thirty parallel guesses, codes that work once, an outside app's token refused by the admin API, key rotation, a used code ending its session, password change, consent asked once and `access_denied` on cancel, taking access back, ending a session from another device, admin-only API, disabling an account, and safe redirect URIs for new apps. CI runs them against PostgreSQL and against the demo's in-memory database, and builds the Docker image; the Demo site workflow goes through the published page and takes the pictures.
 
 ## What I'd add next
 
 - Confidential clients with `client_secret_basic` or `private_key_jwt`
 - Passkeys (WebAuthn) as a second factor
-- Email verification and password reset
-- Signing key rotation with two keys published during the overlap
+- Email verification and password reset. Until then, registering tells whether an email has an account
 - A single sign-on cookie, so the second app skips the password

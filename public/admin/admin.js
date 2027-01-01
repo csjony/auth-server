@@ -70,6 +70,7 @@ const EVENTS = {
   'user.disabled': ['Account disabled', 'bad', '⊘'],
   'user.enabled': ['Account enabled', 'ok', '⊙'],
   'user.role_changed': ['Role changed', 'brand', '★'],
+  'user.password_changed': ['Password changed', 'brand', '⚿'],
   'consent.granted': ['Gave an app access', 'brand', '✓'],
   'consent.denied': ['Refused an app access', '', '✕'],
   'consent.revoked': ['Took an app’s access back', 'warn', '✕'],

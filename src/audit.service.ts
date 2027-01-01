@@ -29,6 +29,7 @@ export type AuditType =
   | 'user.disabled'
   | 'user.enabled'
   | 'user.role_changed'
+  | 'user.password_changed'
   | 'consent.granted'
   | 'consent.denied'
   | 'consent.revoked'

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { AccessTokenGuard, AdminGuard } from './access-token.guard';
+import { AccessTokenGuard, AdminGuard, FirstPartyGuard } from './access-token.guard';
 import { AdminController } from './admin.controller';
 import { AuditService } from './audit.service';
 import { AccountController } from './account.controller';
@@ -21,6 +21,7 @@ import { UsersService } from './users.service';
     TokensService,
     UsersService,
     AccessTokenGuard,
+    FirstPartyGuard,
     AdminGuard,
     AuditService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },

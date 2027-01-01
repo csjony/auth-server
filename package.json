@@ -43,5 +43,11 @@
   "private": true,
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "^3.22.1",
+      "deepmerge-ts": "^8.0.0"
+    }
   }
 }

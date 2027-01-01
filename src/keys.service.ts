@@ -14,13 +14,17 @@ import { config } from './config';
 
 const ALG = 'RS256';
 
-/** Holds the token signing key and publishes its public half as a JWKS. */
+/**
+ * Holds the token signing key and publishes its public half as a JWKS. To change keys, make the new one
+ * SIGNING_KEY_PEM and move the old one to SIGNING_KEY_PEM_PREVIOUS: new tokens use the new key at once,
+ * tokens already out keep working, and the old key can go once the longest-lived of them has expired.
+ */
 @Injectable()
 export class KeysService implements OnModuleInit {
   private readonly logger = new Logger(KeysService.name);
   private privateKey!: CryptoKey | KeyObject;
-  private publicKey!: KeyObject;
   private publicJwk!: JWK;
+  private readonly accepted = new Map<string, { jwk: JWK; key: KeyObject }>();
 
   async onModuleInit() {
     if (config.signingKeyPem) {
@@ -29,18 +33,25 @@ export class KeysService implements OnModuleInit {
       this.logger.warn('SIGNING_KEY_PEM not set: using a temporary key. Tokens stop working on restart.');
       this.privateKey = (await generateKeyPair(ALG, { extractable: true })).privateKey;
     }
-    const jwk = await exportJWK(this.privateKey);
-    this.publicKey = createPublicKey({ key: { kty: 'RSA', n: jwk.n!, e: jwk.e! }, format: 'jwk' });
-    const publicJwk: JWK = { kty: 'RSA', n: jwk.n, e: jwk.e };
+    this.publicJwk = await this.accept(await exportJWK(this.privateKey));
+    for (const pem of config.previousKeysPem?.match(/-----BEGIN [^-]+-----[^-]+-----END [^-]+-----/g) ?? []) {
+      await this.accept(createPublicKey(pem).export({ format: 'jwk' }) as JWK); // takes a public or a private key
+    }
+  }
+
+  private async accept({ n, e }: JWK): Promise<JWK> {
+    const bare = { kty: 'RSA', n: n!, e: e! };
     // The key id is the key's own thumbprint, so it changes when the key does.
-    this.publicJwk = { ...publicJwk, kid: await calculateJwkThumbprint(publicJwk), alg: ALG, use: 'sig' };
+    const jwk: JWK = { ...bare, kid: await calculateJwkThumbprint(bare), alg: ALG, use: 'sig' };
+    this.accepted.set(jwk.kid!, { jwk, key: createPublicKey({ key: bare, format: 'jwk' }) });
+    return jwk;
   }
 
   jwks() {
-    return { keys: [this.publicJwk] };
+    return { keys: [...this.accepted.values()].map((k) => k.jwk) };
   }
 
-  sign(payload: JWTPayload, audience: string, ttlSeconds: number): Promise<string> {
+  sign(payload: JWTPayload, audience: string | string[], ttlSeconds: number): Promise<string> {
     return new SignJWT(payload)
       .setProtectedHeader({ alg: ALG, kid: this.publicJwk.kid, typ: 'JWT' })
       .setIssuer(config.issuer)
@@ -52,10 +63,12 @@ export class KeysService implements OnModuleInit {
 
   /** Verifies signature, issuer, expiry and algorithm (pinned, never taken from the token). */
   async verify(token: string): Promise<JWTPayload> {
-    const { payload } = await jwtVerify(token, this.publicKey, {
-      issuer: config.issuer,
-      algorithms: [ALG],
-    });
+    const key = ({ kid }: { kid?: string }) => {
+      const found = this.accepted.get(kid ?? '');
+      if (!found) throw new Error('unknown signing key');
+      return found.key;
+    };
+    const { payload } = await jwtVerify(token, key, { issuer: config.issuer, algorithms: [ALG] });
     return payload;
   }
 }

@@ -3,13 +3,15 @@
 import { INestApplication } from '@nestjs/common';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, KeyObject, randomBytes } from 'node:crypto';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { generate } from 'otplib';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { config } from '../src/config';
+import { open } from '../src/crypto.util';
 import { keepLockedOut, LOCKED_EMAIL } from '../src/demo';
+import { KeysService } from '../src/keys.service';
 import { PrismaService } from '../src/prisma.service';
 
 const CLIENT = 'test-app';
@@ -63,6 +65,8 @@ function exchange(code: string, verifier: string) {
 function refresh(token: string) {
   return http.post('/token').type('form').send({ grant_type: 'refresh_token', client_id: CLIENT, refresh_token: token });
 }
+
+const me = (token: string) => http.get('/account/me').set('Authorization', `Bearer ${token}`);
 
 async function fullSignIn() {
   const { verifier, challenge } = pkce();
@@ -160,6 +164,37 @@ describe('authorization code flow with PKCE', () => {
     assert.ok(unknownEmail.text.includes('Wrong email or password.'));
   });
 
+  it('ends the sign-in a code started when that code comes back', async () => {
+    const { verifier, challenge } = pkce();
+    const code = await signIn(challenge);
+    const tokens = (await exchange(code, verifier)).body;
+    // Without the verifier, whoever holds the code can do nothing, not even sign the person out.
+    assert.equal((await exchange(code, pkce().verifier)).status, 400);
+    assert.equal((await me(tokens.access_token)).status, 200);
+    assert.equal((await exchange(code, verifier)).status, 400);
+    assert.equal((await refresh(tokens.refresh_token)).body.error, 'invalid_grant');
+    assert.equal((await me(tokens.access_token)).status, 401);
+    assert.equal(await prisma.auditEvent.count({ where: { type: 'token.reuse_detected' } }), 1);
+  });
+
+  it('turns away unknown scopes and parameters sent twice, without an error of its own', async () => {
+    const { challenge } = pkce();
+    const unknown = await http.get('/authorize').query(authorizeParams(challenge, { scope: 'openid admin' }));
+    assert.equal(new URL(unknown.headers.location).searchParams.get('error'), 'invalid_scope');
+    const q = new URLSearchParams(authorizeParams(challenge));
+    q.append('scope', 'openid');
+    assert.equal(new URL((await http.get(`/authorize?${q}`)).headers.location).searchParams.get('error'), 'invalid_scope');
+    assert.equal((await http.post('/token').send({ grant_type: 'refresh_token', client_id: CLIENT, refresh_token: { a: 1 } })).status, 400);
+  });
+
+  it('lets a browser app on another origin call the token endpoint, but not the account API', async () => {
+    const preflight = await http.options('/userinfo').set('Origin', 'https://app.example').set('Access-Control-Request-Headers', 'authorization');
+    assert.equal(preflight.status, 204);
+    assert.match(preflight.headers['access-control-allow-headers'], /authorization/);
+    assert.equal((await http.post('/token').set('Origin', 'https://app.example').send({})).headers['access-control-allow-origin'], '*');
+    assert.equal((await http.get('/account/me').set('Origin', 'https://app.example')).headers['access-control-allow-origin'], undefined);
+  });
+
   it('does not accept an ID token as an access token', async () => {
     const tokens = await fullSignIn();
     const res = await http.get('/userinfo').set('Authorization', `Bearer ${tokens.id_token}`);
@@ -185,6 +220,31 @@ describe('refresh token rotation', () => {
     const tokens = await fullSignIn();
     assert.equal((await http.post('/revoke').type('form').send({ token: tokens.refresh_token })).status, 200);
     assert.equal((await refresh(tokens.refresh_token)).body.error, 'invalid_grant');
+  });
+});
+
+describe('signing key rotation', () => {
+  it('signs with the new key while tokens of the old one still work', async () => {
+    const pem = (k: KeyObject) => k.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const [oldKey, newKey] = [1, 2].map(() => generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey);
+    const keys = async (current: KeyObject, previous?: KeyObject) => {
+      Object.assign(config, { signingKeyPem: pem(current), previousKeysPem: previous && pem(previous) });
+      const service = new KeysService();
+      await service.onModuleInit();
+      return service;
+    };
+    const before = { ...config };
+    try {
+      const out = await (await keys(oldKey)).sign({ sub: 'x' }, CLIENT, 60);
+      const rotated = await keys(newKey, oldKey);
+      assert.equal(rotated.jwks().keys.length, 2);
+      assert.ok(rotated.jwks().keys.every((k) => !('d' in k)), 'private key material must never be published');
+      assert.equal((await rotated.verify(out)).sub, 'x');
+      await (await keys(newKey)).verify(await rotated.sign({}, CLIENT, 60)); // the new key signs from the start
+      await assert.rejects((await keys(newKey)).verify(out), /unknown signing key/); // and the old one is gone once it's dropped
+    } finally {
+      Object.assign(config, before);
+    }
   });
 });
 
@@ -229,6 +289,45 @@ describe('MFA with an authenticator app', () => {
     assert.deepEqual(payload.amr, ['pwd', 'otp']);
   });
 
+  it('takes an authenticator code once, even if it is still on the screen', async () => {
+    const { secret } = await turnOnMfa((await fullSignIn()).access_token);
+    const { challenge } = pkce();
+    const otp = await generate({ secret });
+    const sendIt = async () => http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket: (await passwordStep(challenge)).ticket, otp });
+    assert.equal((await sendIt()).status, 302);
+    assert.equal((await sendIt()).status, 401);
+  });
+
+  it('locks the account after five wrong codes, however often the password is right', async () => {
+    const { secret } = await turnOnMfa((await fullSignIn()).access_token);
+    const { challenge } = pkce();
+    for (let i = 0; i < 5; i++) {
+      const { ticket } = await passwordStep(challenge);
+      await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket, otp: '000000' });
+    }
+    const res = await http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: EMAIL, password: PASSWORD });
+    assert.ok(res.text.includes('locked'), 'the password step is closed too');
+    assert.equal(await prisma.auditEvent.count({ where: { type: 'account.locked' } }), 1);
+    assert.ok(secret);
+  });
+
+  it('keeps authenticator secrets encrypted when it has a data key', async () => {
+    const before = config.dataKey;
+    config.dataKey = randomBytes(32).toString('base64');
+    try {
+      const { secret } = await turnOnMfa((await fullSignIn()).access_token);
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } });
+      assert.match(user.totpSecret!, /^v1\./);
+      assert.ok(!user.totpSecret!.includes(secret));
+      assert.throws(() => open(user.totpSecret!, 'another-user'), 'a secret moved to another account is refused');
+      const { challenge } = pkce();
+      const { ticket } = await passwordStep(challenge);
+      assert.equal((await http.post('/authorize/mfa').type('form').send({ ...authorizeParams(challenge), ticket, otp: await generate({ secret }) })).status, 302);
+    } finally {
+      config.dataKey = before;
+    }
+  });
+
   it('takes each recovery code once', async () => {
     const { codes } = await turnOnMfa((await fullSignIn()).access_token);
     const { challenge } = pkce();
@@ -262,6 +361,17 @@ describe('lockout', () => {
     assert.ok(locked.text.includes('locked'));
     assert.equal(await prisma.auditEvent.count({ where: { type: 'account.locked' } }), 1);
     assert.equal(await prisma.auditEvent.count({ where: { type: 'sign_in.failure' } }), 6);
+  });
+});
+
+describe('parallel guesses', () => {
+  it('checks no more than five of thirty passwords sent at the same moment', async () => {
+    const { challenge } = pkce();
+    const guesses = [...Array.from({ length: 29 }, (_, i) => `guess number ${i}`), PASSWORD];
+    const answers = await Promise.all(guesses.map((password) => http.post('/authorize').type('form').send({ ...authorizeParams(challenge), email: EMAIL, password })));
+    assert.ok(answers.filter((a) => a.text.includes('Wrong email or password')).length <= 5);
+    assert.ok(answers.filter((a) => a.text.includes('locked')).length >= 24);
+    assert.equal(await prisma.auditEvent.count({ where: { type: 'account.locked' } }), 1);
   });
 });
 
@@ -304,7 +414,53 @@ describe('consent for third-party apps', () => {
   });
 });
 
+describe('what an outside app can do with its token', () => {
+  it("learns only what was agreed, and can't use the account or admin API, even for an admin", async () => {
+    await prisma.user.update({ where: { email: EMAIL }, data: { role: 'admin' } });
+    const { verifier, challenge } = pkce();
+    const params = { ...authorizeParams(challenge), client_id: THIRD_PARTY, scope: 'openid' };
+    const step = await http.post('/authorize').type('form').send({ ...params, email: EMAIL, password: PASSWORD });
+    const ticket = /name="ticket" value="([^"]+)"/.exec(step.text)![1];
+    const allowed = await http.post('/authorize/consent').type('form').send({ ...params, ticket, decision: 'allow' });
+    const code = new URL(allowed.headers.location).searchParams.get('code')!;
+    const { access_token } = (await http.post('/token').type('form').send({ grant_type: 'authorization_code', client_id: THIRD_PARTY, code, code_verifier: verifier, redirect_uri: REDIRECT })).body;
+    const auth = { Authorization: `Bearer ${access_token}` };
+    assert.deepEqual(Object.keys((await http.get('/userinfo').set(auth)).body), ['sub']);
+    assert.equal((await http.get('/admin/api/users').set(auth)).status, 403);
+    assert.equal((await http.get('/account/me').set(auth)).status, 403);
+    assert.equal((await http.post('/account/mfa/setup').set(auth)).status, 403);
+    // The same person through this company's own app is an admin.
+    assert.equal((await http.get('/admin/api/users').set('Authorization', `Bearer ${(await fullSignIn()).access_token}`)).status, 200);
+  });
+});
+
 describe('sessions', () => {
+  it('ends at once: the access token stops too, and a refresh on its way gets nothing', async () => {
+    const t = await fullSignIn();
+    await prisma.session.updateMany({ data: { revokedAt: new Date() } });
+    assert.equal((await me(t.access_token)).status, 401);
+    assert.equal((await refresh(t.refresh_token)).body.error, 'invalid_grant');
+  });
+
+  it('ends after 90 days, however often it was refreshed', async () => {
+    const t = await fullSignIn();
+    await prisma.session.updateMany({ data: { createdAt: new Date(Date.now() - 91 * 86_400_000) } });
+    assert.equal((await refresh(t.refresh_token)).body.error, 'invalid_grant');
+  });
+
+  it('a new password needs the old one and ends every other session', async () => {
+    const [laptop, phone] = [await fullSignIn(), await fullSignIn()];
+    const change = (current: string, password: string) => http.post('/account/password').set('Authorization', `Bearer ${laptop.access_token}`).send({ current, password });
+    assert.equal((await change('wrong password', 'another long password')).status, 403);
+    assert.equal((await change(PASSWORD, 'short')).status, 400);
+    const done = await change(PASSWORD, 'another long password');
+    assert.deepEqual(done.body, { ok: true, sessions_ended: 1 });
+    assert.equal((await me(phone.access_token)).status, 401);
+    assert.equal((await me(laptop.access_token)).status, 200);
+    const old = await http.post('/authorize').type('form').send({ ...authorizeParams(pkce().challenge), email: EMAIL, password: PASSWORD });
+    assert.equal(old.status, 401);
+  });
+
   it("lists the user's sessions and ends one from another device", async () => {
     const laptop = await fullSignIn();
     const phone = await fullSignIn();

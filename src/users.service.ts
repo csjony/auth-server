@@ -6,7 +6,7 @@ import { generateSecret, generateURI, verify as verifyTotp } from 'otplib';
 import QRCode from 'qrcode';
 import { AuditService, RequestInfo } from './audit.service';
 import { config } from './config';
-import { sha256 } from './crypto.util';
+import { open, seal, sha256 } from './crypto.util';
 import { PrismaService } from './prisma.service';
 import { DEMO_EMAIL } from './demo';
 
@@ -39,39 +39,75 @@ export class UsersService {
   }
 
   /**
-   * Checks a password with lockout: five wrong passwords in a row lock the account for
+   * Checks a password with lockout: five wrong passwords or codes in a row lock the account for
    * 15 minutes. Unknown emails take as long as known ones and get the same message.
    */
   async checkPassword(email: string, password: string, req?: RequestInfo): Promise<PasswordCheck> {
     const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
-    const ok = await verifyHash(user?.passwordHash ?? (await DUMMY_HASH), password);
-    if (!user) return { ok: false, reason: 'unknown_email' };
-    if (user.lockedUntil && user.lockedUntil > new Date()) return { ok: false, reason: 'locked', user };
-    // The public demo's shared account is never locked, so one visitor can't lock out the rest.
-    if (!ok && config.demo && user.email === DEMO_EMAIL) return { ok: false, reason: 'wrong_password', user };
-    if (!ok) {
-      const failed = user.failedAttempts + 1;
-      if (failed >= MAX_FAILED_ATTEMPTS) {
-        await this.prisma.user.update({
-          where: { id: user.id },
-          data: { failedAttempts: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) },
-        });
-        await this.audit.log('account.locked', { user, req, detail: { after_failures: failed, minutes: LOCK_MINUTES } });
-        return { ok: false, reason: 'locked', user };
-      }
-      await this.prisma.user.update({ where: { id: user.id }, data: { failedAttempts: failed } });
-      return { ok: false, reason: 'wrong_password', user };
+    if (!user) {
+      await verifyHash(await DUMMY_HASH, password);
+      return { ok: false, reason: 'unknown_email' };
     }
+    const result = await this.attempt(user, () => verifyHash(user.passwordHash, password), req);
+    if (result === 'locked') return { ok: false, reason: 'locked', user };
+    if (result === 'failed') return { ok: false, reason: 'wrong_password', user };
     if (user.disabledAt) return { ok: false, reason: 'disabled', user };
     return { ok: true, user };
   }
 
+  /**
+   * One guess at a password or a code. The guess is counted before it's checked: a hundred guesses sent at
+   * the same moment would otherwise all be checked before the first failure is written down. A right answer
+   * takes its own count back, but earlier failures stay until the sign-in is complete (recordSignIn), so
+   * somebody who knows the password still has only five tries at the second step.
+   */
+  async attempt(user: User, check: () => Promise<boolean>, req?: RequestInfo): Promise<'ok' | 'failed' | 'locked'> {
+    // The public demo's shared account is never locked, so one visitor can't lock out the rest.
+    if (config.demo && user.email === DEMO_EMAIL) return (await check()) ? 'ok' : 'failed';
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, failedAttempts: { lt: MAX_FAILED_ATTEMPTS }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }] },
+      data: { failedAttempts: { increment: 1 } },
+    });
+    if (!count) {
+      await this.lockIfSpent(user, req);
+      await verifyHash(await DUMMY_HASH, 'x'); // a locked account answers no faster than an open one
+      return 'locked';
+    }
+    if (await check()) {
+      await this.prisma.user.updateMany({ where: { id: user.id, failedAttempts: { gt: 0 } }, data: { failedAttempts: { decrement: 1 } } });
+      return 'ok';
+    }
+    return (await this.lockIfSpent(user, req)) ? 'locked' : 'failed';
+  }
+
+  /** Locks an account whose five tries are used up. One of any number of parallel requests does it. */
+  private async lockIfSpent(user: User, req?: RequestInfo): Promise<boolean> {
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, failedAttempts: { gte: MAX_FAILED_ATTEMPTS } },
+      data: { failedAttempts: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) },
+    });
+    if (count) await this.audit.log('account.locked', { user, req, detail: { after_failures: MAX_FAILED_ATTEMPTS, minutes: LOCK_MINUTES } });
+    return count > 0;
+  }
+
+  /** Checks an authenticator code. Each works once (RFC 6238 §5.2), so one that was watched being typed is no use. */
   async checkTotp(user: User, code: string | undefined): Promise<boolean> {
     if (!user.totpEnabled) return true;
-    if (!user.totpSecret || !code || !/^\d{6}$/.test(code)) return false;
+    if (!user.totpSecret || typeof code !== 'string' || !/^\d{6}$/.test(code)) return false;
     // epochTolerance allows one 30-second step of clock drift either way.
-    const result = await verifyTotp({ secret: user.totpSecret, token: code, epochTolerance: 30 });
-    return result.valid;
+    const result = await verifyTotp({ secret: open(user.totpSecret, user.id), token: code, epochTolerance: 30 });
+    if (!result.valid) return false;
+    const step = Math.floor(Date.now() / 30_000) + result.delta;
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
+      data: { totpLastStep: step },
+    });
+    return count === 1;
+  }
+
+  async changePassword(user: User, password: string, req?: RequestInfo) {
+    await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hash(password) } });
+    await this.audit.log('user.password_changed', { user, req });
   }
 
   /** Uses a recovery code if it's one of the user's unused ones. Each works once. */
@@ -106,7 +142,7 @@ export class UsersService {
   /** Starts MFA setup: stores a new secret (not active yet) and returns the link and a QR code. */
   async startTotpSetup(user: User) {
     const secret = generateSecret();
-    await this.prisma.user.update({ where: { id: user.id }, data: { totpSecret: secret, totpEnabled: false } });
+    await this.prisma.user.update({ where: { id: user.id }, data: { totpSecret: seal(secret, user.id), totpEnabled: false, totpLastStep: null } });
     const otpauthUri = generateURI({ issuer: new URL(config.issuer).host, label: user.email, secret });
     const qrSvg = await QRCode.toString(otpauthUri, { type: 'svg', margin: 1, width: 200 });
     return { secret, otpauthUri, qrSvg };
@@ -114,8 +150,8 @@ export class UsersService {
 
   /** Turns MFA on once the user proves their authenticator app works, and returns recovery codes. */
   async enableTotp(user: User, code: string, req?: RequestInfo): Promise<string[] | null> {
-    if (!user.totpSecret) return null;
-    const { valid } = await verifyTotp({ secret: user.totpSecret, token: code, epochTolerance: 30 });
+    if (!user.totpSecret || typeof code !== 'string' || !/^\d{6}$/.test(code)) return null;
+    const { valid } = await verifyTotp({ secret: open(user.totpSecret, user.id), token: code, epochTolerance: 30 });
     if (!valid) return null;
     await this.prisma.user.update({ where: { id: user.id }, data: { totpEnabled: true } });
     await this.audit.log('mfa.enabled', { user, req });
@@ -124,7 +160,7 @@ export class UsersService {
 
   async disableTotp(user: User, req?: RequestInfo, by?: { id: string; email: string }) {
     await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: user.id }, data: { totpEnabled: false, totpSecret: null } }),
+      this.prisma.user.update({ where: { id: user.id }, data: { totpEnabled: false, totpSecret: null, totpLastStep: null } }),
       this.prisma.recoveryCode.deleteMany({ where: { userId: user.id } }),
     ]);
     await this.audit.log('mfa.disabled', { user, req, detail: by ? { by: by.email } : {} });

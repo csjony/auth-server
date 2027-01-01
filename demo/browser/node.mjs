@@ -11,5 +11,8 @@ export function createHash() {
   return { update(v) { h.update(typeof v === 'string' ? new TextEncoder().encode(v) : v); return this; }, digest: (enc) => text(h.digest()).toString(enc) };
 }
 export function timingSafeEqual(a, b) { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
+// Only used with a DATA_KEY or a previous signing key, which the browser's copy has neither of.
+const none = () => { throw new Error('not in the browser'); };
+export const createCipheriv = none, createDecipheriv = none;
 // jose takes a public JWK as it is.
 export const createPublicKey = ({ key }) => ({ ...key, alg: 'RS256' });
